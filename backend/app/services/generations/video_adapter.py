@@ -430,6 +430,10 @@ def _probe_mp4_structurally(data: bytes) -> VideoProbe:
     if tkhd[1] - tkhd[0] < required_tkhd_bytes:
         raise InvalidVideoError("MP4 tkhd box is truncated")
     version = data[mvhd[0]]
+    # v1 stores 64-bit creation/modification/duration fields, so it needs
+    # 32 payload bytes instead of the 20 bytes required by v0.
+    if version == 1 and mvhd[1] - mvhd[0] < 32:
+        raise InvalidVideoError("MP4 mvhd box is truncated")
     if version == 1:
         timescale = struct.unpack_from(">I", data, mvhd[0] + 20)[0]
         duration = struct.unpack_from(">Q", data, mvhd[0] + 24)[0]

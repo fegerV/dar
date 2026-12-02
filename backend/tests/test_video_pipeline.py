@@ -95,6 +95,20 @@ async def test_structural_probe_reads_version1_tkhd_dimensions(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_truncated_version1_mvhd_is_rejected(monkeypatch):
+    monkeypatch.setattr(settings, "FFPROBE_PATH", "")
+    mvhd_payload = bytearray(20)
+    mvhd_payload[0] = 1
+    struct.pack_into(">I", mvhd_payload, 12, 1000)
+    tkhd_payload = bytearray(84)
+    struct.pack_into(">II", tkhd_payload, 76, 720 << 16, 1280 << 16)
+    moov = _box(b"moov", _box(b"mvhd", bytes(mvhd_payload)) + _box(b"tkhd", bytes(tkhd_payload)))
+    data = _box(b"ftyp", b"isom") + moov + _box(b"mdat", b"\x00" * 64)
+    with pytest.raises(InvalidVideoError, match="mvhd box is truncated"):
+        await probe_video(data)
+
+
+@pytest.mark.asyncio
 async def test_wrong_duration_is_rejected(monkeypatch):
     monkeypatch.setattr(settings, "FFPROBE_PATH", "")
     probe = await probe_video(valid_mp4(duration_sec=30))
