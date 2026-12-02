@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import { useTranslation } from "react-i18next"
 import { ArrowLeft } from "lucide-react"
@@ -20,10 +20,11 @@ export default function RecipientEditPage({ params }: { params: { id: string } }
   const [nickname, setNickname] = useState(recipient?.nickname || "")
   const [relationship, setRelationship] = useState(recipient?.relationship || "")
 
-  if (!recipient) {
-    router.push("/profile")
-    return null
-  }
+  useEffect(() => {
+    if (!recipient) router.replace("/profile")
+  }, [recipient, router])
+
+  if (!recipient) return null
 
   const handleSave = () => {
     updateRecipient(recipient.id, { name, age: age ? Number(age) : undefined, nickname, relationship })

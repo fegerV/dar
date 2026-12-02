@@ -50,6 +50,8 @@ class PublicShareView(BaseModel):
     video_url: str | None = None
     thumbnail_url: str | None = None
     duration_sec: int | None = None
+    width: int | None = None
+    height: int | None = None
     referral_code: str | None = None
 
     model_config = {"from_attributes": True}

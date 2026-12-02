@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
@@ -23,10 +23,11 @@ export default function QualityCheckPage() {
     router.push("/home")
   }
 
-  if (state.user.photos.length === 0) {
-    router.push("/onboarding/photos")
-    return null
-  }
+  useEffect(() => {
+    if (state.user.photos.length === 0) router.replace("/onboarding/photos")
+  }, [state.user.photos.length, router])
+
+  if (state.user.photos.length === 0) return null
 
   const isLowQuality = bestIndex !== null && state.user.photos.length > 0
 

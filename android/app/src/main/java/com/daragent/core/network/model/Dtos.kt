@@ -136,10 +136,13 @@ data class GenerationDto(
     @Json(name = "type") val type: String,
     @Json(name = "status") val status: String,
     @Json(name = "progress") val progress: Int = 0,
-    @Json(name = "output_url") val outputUrl: String?,
+    @Json(name = "output_url") val outputUrl: String? = null,
     @Json(name = "video_url") val videoUrl: String? = null,
-    @Json(name = "cost") val cost: Double?,
-    @Json(name = "error_message") val errorMessage: String?,
+    @Json(name = "thumbnail_url") val thumbnailUrl: String? = null,
+    @Json(name = "preview_url") val previewUrl: String? = null,
+    @Json(name = "cost") val cost: Double? = null,
+    @Json(name = "error_message") val errorMessage: String? = null,
+    @Json(name = "error_code") val errorCode: String? = null,
     @Json(name = "created_at") val createdAt: String,
     // Mirrors backend/app/schemas/generation.py::GenerationResponse. The domain
     // model (domain/model/Models.kt::Generation) requires projectId/currentStep/
@@ -150,11 +153,13 @@ data class GenerationDto(
     @Json(name = "estimated_seconds") val estimatedSeconds: Int? = null,
 )
 
+/** Mirrors backend/app/schemas/generation.py::GenerationStartRequest. */
 @JsonClass(generateAdapter = true)
-data class CreateGenerationRequest(
-    @Json(name = "type") val type: String,
-    @Json(name = "brief_id") val briefId: String?,
-    @Json(name = "photo_url") val photoUrl: String?,
+data class StartGenerationRequest(
+    @Json(name = "force_regenerate") val forceRegenerate: Boolean = false,
+    @Json(name = "variables") val variables: Map<String, String>? = null,
+    @Json(name = "approved_script") val approvedScript: String? = null,
+    @Json(name = "idempotency_key") val idempotencyKey: String? = null,
 )
 
 @JsonClass(generateAdapter = true)

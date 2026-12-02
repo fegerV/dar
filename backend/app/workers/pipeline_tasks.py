@@ -162,13 +162,13 @@ async def _execute_pipeline(generation_id: str):
                         raise VideoGenerationError(
                             "Could not resolve project owner for script generation"
                         )
-                    result = await ScriptGenerationService(db).generate_script(
+                    script_result = await ScriptGenerationService(db).generate_script(
                         project_id=generation.project_id,
                         owner_user_id=owner_user_id,
                         generation_step_id=step.id,
                     )
                     if not approved_script:
-                        approved_script = str(result.get("script") or "")
+                        approved_script = str(script_result.get("script") or "")
                     if not approved_script.strip():
                         raise VideoGenerationError("Approved script is empty")
                 elif step.step_code == "voice":

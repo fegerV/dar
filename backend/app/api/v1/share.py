@@ -1,21 +1,38 @@
+import html
+import json
+from urllib.parse import quote, urlparse
+
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.exceptions import ValidationException
-from app.schemas.delivery import PublicShareView
+from app.schemas.delivery import PublicShareAccessRequest, PublicShareView
 from app.services.delivery.service import DeliveryService
 from app.services.referrals.service import ReferralService
 
 router = APIRouter(prefix="/share", tags=["Public Share"])
 
 
+def _safe_url(value: str | None) -> str:
+    """Only http(s) URLs may be injected into HTML or Open Graph tags."""
+    if not value:
+        return ""
+    parsed = urlparse(value)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return ""
+    return value
+
+
+def _escape(value: object) -> str:
+    return html.escape(str(value if value is not None else ""), quote=True)
+
+
 @router.get("/{token}", response_model=PublicShareView)
 async def get_public_share(
     token: str,
     ref: str | None = Query(default=None, description="Referral code for attribution"),
-    password: str | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
 ):
     if ref:
@@ -27,7 +44,17 @@ async def get_public_share(
             raise ValidationException("Invalid referral code")
 
     service = DeliveryService(db)
-    return await service.get_public_share(token, password)
+    return await service.get_public_share(token)
+
+
+@router.post("/{token}/access", response_model=PublicShareView)
+async def access_protected_share(
+    token: str,
+    body: PublicShareAccessRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """Submit a link password in the request body, never in the URL."""
+    return await DeliveryService(db).get_public_share(token, body.password)
 
 
 @router.get("/{token}/embed", response_class=HTMLResponse)
@@ -35,23 +62,35 @@ async def get_share_embed(
     token: str,
     request: Request,
     ref: str | None = Query(default=None),
-    password: str | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
 ):
     """HTML page with Open Graph and Twitter Card metadata for social sharing."""
     service = DeliveryService(db)
-    view = await service.get_public_share(token, password)
+    view = await service.get_public_share(token)
 
-    base_url = str(request.base_url) if request else ""
-    share_url = f"{base_url}/share/{token}"
+    base_url = str(request.base_url).rstrip("/") if request else ""
+    share_url = f"{base_url}/share/{quote(token, safe='')}"
     if ref:
-        share_url += f"?ref={ref}"
+        share_url += f"?ref={quote(ref, safe='')}"
 
-    title = view.title or "Daragent — AI-generated video"
-    description = f"Watch this AI-generated video. Duration: {view.duration_sec or 0}s"
-    image_url = view.thumbnail_url or f"{base_url}static/daragent_preview.png"
+    title = _escape(view.title or "Daragent — AI-generated video greeting")
+    description = _escape(f"Watch this personal video greeting. Duration: {view.duration_sec or 0}s")
+    image_url = _escape(_safe_url(view.thumbnail_url) or f"{base_url}/static/daragent_preview.png")
+    video_url = _escape(_safe_url(view.video_url))
+    og_url = _escape(_safe_url(share_url))
+    width = view.width or 1280
+    height = view.height or 720
 
-    html = f"""<!DOCTYPE html>
+    # Escape every interpolation and serialise data with JSON (not f-string
+    # string building) to avoid attribute/script injection from shared titles.
+    payload = (
+        json.dumps(view.model_dump(mode="json"), ensure_ascii=False)
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+    )
+
+    html_document = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="utf-8">
@@ -61,26 +100,22 @@ async def get_share_embed(
     <meta property="og:title" content="{title}">
     <meta property="og:description" content="{description}">
     <meta property="og:image" content="{image_url}">
-    <meta property="og:url" content="{share_url}">
+    <meta property="og:url" content="{og_url}">
     <meta property="og:type" content="video.movie">
-    <meta property="og:video" content="{view.video_url or ''}">
-    <meta property="og:video:width" content="1280">
-    <meta property="og:video:height" content="720">
+    <meta property="og:video" content="{video_url}">
+    <meta property="og:video:width" content="{width}">
+    <meta property="og:video:height" content="{height}">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="{title}">
     <meta name="twitter:description" content="{description}">
     <meta name="twitter:image" content="{image_url}">
 </head>
 <body>
-    <div id="app">
-    <script>
-        const _d = {PublicShareView.model_dump_json(view)};
-        window.SHARE_DATA = JSON.parse(_d.replace(/</g, '\\u003c'));
-    </script>
-    </div>
+    <video controls playsinline preload="metadata" poster="{image_url}" src="{video_url}"></video>
+    <script>window.SHARE_DATA = JSON.parse({json.dumps(payload, ensure_ascii=False)});</script>
 </body>
 </html>"""
-    return HTMLResponse(content=html, status_code=200)
+    return HTMLResponse(content=html_document, status_code=200)
 
 
 @router.get("/{token}/share-links")
@@ -91,22 +126,20 @@ async def get_share_links(
     db: AsyncSession = Depends(get_db),
 ):
     """Return pre-built share URLs for social platforms."""
-    base_url = str(request.base_url) if request else ""
-    share_url = f"{base_url}/share/{token}"
+    base_url = str(request.base_url).rstrip("/") if request else ""
+    share_url = f"{base_url}/share/{quote(token, safe='')}"
     if ref:
-        share_url += f"?ref={ref}"
+        share_url += f"?ref={quote(ref, safe='')}"
 
     service = DeliveryService(db)
     view = await service.get_public_share(token, track=False)
 
     title = view.title or "Check out this AI-generated video!"
-    text = "Amazing AI-generated video from Daragent"
+    text = "A personal video greeting from Daragent"
 
-    import urllib.parse
-
-    encoded_url = urllib.parse.quote(share_url, safe="")
-    encoded_title = urllib.parse.quote(title, safe="")
-    encoded_text = urllib.parse.quote(text, safe="")
+    encoded_url = quote(share_url, safe="")
+    encoded_title = quote(title, safe="")
+    encoded_text = quote(text, safe="")
 
     links = {
         "telegram": f"https://t.me/share/url?url={encoded_url}&text={encoded_text}",

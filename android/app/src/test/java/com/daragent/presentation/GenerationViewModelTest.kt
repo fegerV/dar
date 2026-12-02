@@ -1,7 +1,7 @@
 package com.daragent.presentation
 
 import com.daragent.core.network.GenerationApi
-import com.daragent.core.network.model.CreateGenerationRequest
+import com.daragent.core.network.model.StartGenerationRequest
 import com.daragent.core.network.model.GenerationDto
 import com.daragent.data.generation.GenerationRepository
 import com.daragent.presentation.generation.GenerationStatus
@@ -158,8 +158,10 @@ private class FakeGenerationApi : GenerationApi {
     /** Response returned by every getGeneration poll. */
     var pollResponse: () -> Response<GenerationDto> = { Response.success(dto("processing")) }
 
-    override suspend fun createGeneration(request: CreateGenerationRequest): Response<GenerationDto> =
-        createResponse()
+    override suspend fun createGeneration(
+        projectId: String,
+        request: StartGenerationRequest,
+    ): Response<GenerationDto> = createResponse()
 
     override suspend fun getGeneration(id: String): Response<GenerationDto> = pollResponse()
 

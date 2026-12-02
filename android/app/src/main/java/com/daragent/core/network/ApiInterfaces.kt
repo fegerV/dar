@@ -67,8 +67,12 @@ interface MediaApi {
 }
 
 interface GenerationApi {
-    @POST("/api/v1/generations")
-    suspend fun createGeneration(@Body request: CreateGenerationRequest): Response<GenerationDto>
+    // Backend route: POST /api/v1/generations/projects/{project_id}
+    @POST("/api/v1/generations/projects/{project_id}")
+    suspend fun createGeneration(
+        @Path("project_id") projectId: String,
+        @Body request: StartGenerationRequest,
+    ): Response<GenerationDto>
 
     @GET("/api/v1/generations/{id}")
     suspend fun getGeneration(@Path("id") id: String): Response<GenerationDto>

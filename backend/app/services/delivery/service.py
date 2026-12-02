@@ -67,10 +67,12 @@ class DeliveryService:
 
         await self.repo.set_referral_data(link.id, referral_code, referrer_user_id)
 
+        # /embed is the public, playable HTML page with OG metadata. The bare
+        # /share/{token} route returns JSON for API clients.
         if referral_code:
-            public_url = f"/share/{token}?ref={referral_code}"
+            public_url = f"/share/{token}/embed?ref={referral_code}"
         else:
-            public_url = f"/share/{token}"
+            public_url = f"/share/{token}/embed"
 
         delivery = Delivery(
             project_id=project_id,
@@ -186,6 +188,8 @@ class DeliveryService:
             video_url=output["video_url"],
             thumbnail_url=output.get("thumbnail_url"),
             duration_sec=output.get("duration_sec"),
+            width=output.get("width"),
+            height=output.get("height"),
             referral_code=link.referral_code if hasattr(link, "referral_code") else None,
         )
 

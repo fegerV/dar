@@ -83,23 +83,16 @@ class GenerationRepositoryImpl(
     override suspend fun createGeneration(projectId: String, templateVersionId: String?): Result<Generation> =
         withContext(Dispatchers.IO) {
             runCatching {
+                // Matches backend/app/api/v1/generations.py::start_generation:
+                // POST /api/v1/generations/projects/{project_id} with GenerationStartRequest.
+                val variables = if (templateVersionId == null) null else mapOf(
+                    "template_version_id" to templateVersionId
+                )
                 val response = generationApi.createGeneration(
-                    // NOTE: core/network's GenerationApi posts to /api/v1/generations, but the
-                    // backend only exposes POST /api/v1/generations/projects/{project_id}
-                    // (backend/app/api/v1/generations.py::start_generation) and expects
-                    // GenerationStartRequest(force_regenerate, variables). The request DTO here
-                    // (type, brief_id, photo_url) therefore does not match the server contract.
-                    // Aligning this is part of the pending network-stack consolidation; it does
-                    // not affect compilation. See data/network/api/ApiModule.kt::GenerationsApi
-                    // for the legacy, server-correct variant.
-                    com.daragent.core.network.model.CreateGenerationRequest(
-                        // Placeholder mapping: this DTO (type, brief_id, photo_url) does not model
-                        // the backend's GenerationStartRequest(force_regenerate, variables). "video_lite"
-                        // matches the default type GenerationViewModel starts with.
-                        type = "video_lite",
-                        briefId = templateVersionId,
-                        photoUrl = null,
-                    )
+                    projectId,
+                    com.daragent.core.network.model.StartGenerationRequest(
+                        variables = variables,
+                    ),
                 )
                 if (response.isSuccessful) {
                     response.body()!!.toDomain()

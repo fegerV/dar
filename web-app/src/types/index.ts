@@ -93,6 +93,21 @@ export interface Greeting {
   updatedAt: string
   payment?: Payment
   generation?: GenerationProgress
+  // Durable backend identifiers. Persisted in localStorage with the greeting
+  // so reloads resume the real operation rather than restarting it.
+  recipientBackendId?: string
+  projectId?: string
+  paymentId?: string
+  generationId?: string
+  deliveryId?: string
+  shareToken?: string
+  shareUrl?: string
+  videoUrl?: string | null
+  thumbnailUrl?: string | null
+  previewUrl?: string | null
+  idempotencyKey?: string
+  paymentError?: string
+  generationError?: string
   rating?: RatingValue
   feedback?: string
 }

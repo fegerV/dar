@@ -46,6 +46,7 @@ class GenerationViewModel @Inject constructor(
     private var pollingJob: Job? = null
 
     fun startGeneration(
+        projectId: String = "",
         type: String = "video_lite",
         briefId: String? = null,
         photoUrl: String? = null,
@@ -61,6 +62,7 @@ class GenerationViewModel @Inject constructor(
             }
 
             generationRepository.createGeneration(
+                projectId = projectId,
                 type = type,
                 briefId = briefId,
                 photoUrl = photoUrl,

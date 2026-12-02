@@ -107,7 +107,8 @@ class CheckoutService:
         if reused_bonus_debit:
             # A previous provider attempt failed. Its bonus debit was already
             # applied; reuse the row instead of debiting again.
-            payment = existing
+            assert existing is not None
+            payment: Payment = existing
             payment.status = "pending"
             payment.amount_rub = float(remaining)
             payment.bonus_amount_rub = float(bonus)
