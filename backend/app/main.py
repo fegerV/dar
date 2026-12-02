@@ -1,8 +1,9 @@
 import logging
 import shutil
 
-from fastapi import FastAPI, Response
+from fastapi import FastAPI, Response, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
@@ -181,9 +182,10 @@ async def health_detailed():
         storage_ok = False
 
     redis_ok = metrics.get("components", {}).get("redis", False)
+    ready = db_ok and monitoring_ok and ai_ok and storage_ok and bool(redis_ok)
 
-    return {
-        "status": "ok" if (db_ok and monitoring_ok and ai_ok and storage_ok) else "degraded",
+    payload = {
+        "status": "ok" if ready else "degraded",
         "database": db_ok,
         "redis": redis_ok,
         "ai_providers": ai_providers_status,
@@ -205,6 +207,12 @@ async def health_detailed():
             "disk": int(disk_used_percent < 90),
         },
     }
+    # Readiness must fail when a required dependency is unavailable, otherwise
+    # Compose keeps sending traffic to a degraded API.
+    return JSONResponse(
+        content=payload,
+        status_code=status.HTTP_200_OK if ready else status.HTTP_503_SERVICE_UNAVAILABLE,
+    )
 
 
 @app.get("/metrics")

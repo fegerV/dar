@@ -15,10 +15,13 @@ const nextConfig = {
     ],
   },
   async rewrites() {
+    // Inside a container `localhost` is the web container itself. Deployments
+    // set API_PROXY_TARGET to the backend service name/URL.
+    const target = process.env.API_PROXY_TARGET || "http://localhost:8000";
     return [
       {
         source: "/api/:path*",
-        destination: "http://localhost:8000/api/:path*",
+        destination: `${target}/api/:path*`,
       },
     ];
   },
