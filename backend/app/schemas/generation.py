@@ -7,6 +7,11 @@ from pydantic import BaseModel, model_validator
 class GenerationStartRequest(BaseModel):
     force_regenerate: bool = False
     variables: dict | None = None
+    # Stable key supplied by the client: retries reuse the same generation.
+    idempotency_key: str | None = None
+    # Text the user approved on the preview screen. When absent, the pipeline
+    # falls back to the script generated for the script step.
+    approved_script: str | None = None
 
 
 class GenerationStepResponse(BaseModel):

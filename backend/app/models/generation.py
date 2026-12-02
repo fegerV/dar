@@ -20,6 +20,7 @@ class Generation(Base, UUIDPrimaryKeyMixin):
     template_version_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     type: Mapped[str] = mapped_column(String(30), nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="created")
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
     attempt: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     requested_by_user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     provider_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))

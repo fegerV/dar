@@ -4,6 +4,9 @@ import os
 os.environ.setdefault("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
 os.environ.setdefault("JWT_SECRET_KEY", "test-secret-key-for-testing")
 os.environ.setdefault("APP_ENV", "testing")
+# Explicit opt-in: in the test environment the deterministic video adapter is
+# allowed. Production never honours this flag (see resolve_video_adapter).
+os.environ.setdefault("ALLOW_TEST_VIDEO_ADAPTER", "true")
 
 import pytest
 from httpx import ASGITransport, AsyncClient

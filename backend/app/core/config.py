@@ -78,6 +78,24 @@ class Settings(BaseSettings):
     FFMPEG_PATH: str = "ffmpeg"
     FFPROBE_PATH: str = "ffprobe"
 
+    # Lite video generation. A named provider from ai_providers is used; when
+    # empty, the highest-priority enabled video provider is selected. Without
+    # a configured provider generation start is blocked with a clear status.
+    VIDEO_PROVIDER_NAME: str = ""
+    VIDEO_MODEL: str = ""
+    VIDEO_REQUEST_TIMEOUT_SECONDS: float = 30.0
+    VIDEO_POLL_TIMEOUT_SECONDS: float = 900.0
+    VIDEO_POLL_INTERVAL_SECONDS: float = 5.0
+    VIDEO_MAX_DOWNLOAD_BYTES: int = 100 * 1024 * 1024
+    VIDEO_DURATION_TOLERANCE_SEC: float = 0.75
+    LITE_DURATION_SEC: int = 6
+    LITE_WIDTH: int = 720
+    LITE_HEIGHT: int = 1280
+    LITE_FPS: int = 30
+    STORAGE_SIGNED_URL_TTL_SECONDS: int = 3600
+    # Never honoured in production. Explicit opt-in for local/test runs only.
+    ALLOW_TEST_VIDEO_ADAPTER: bool = False
+
     model_config = {"env_file": ".env", "extra": "ignore"}
 
     def validate_production(self) -> None:

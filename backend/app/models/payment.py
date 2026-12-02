@@ -55,6 +55,7 @@ class Payment(Base, UUIDPrimaryKeyMixin):
     provider_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="pending")
     method: Mapped[str] = mapped_column(String(20), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False, default="RUB")
     amount_rub: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
     bonus_amount_rub: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False, default=0)
     discount_rub: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False, default=0)

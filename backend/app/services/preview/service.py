@@ -60,34 +60,46 @@ class PreviewGenerationService:
 
             with open(output_path, "rb") as f:
                 await storage.upload(
-                    bucket="daragent",
+                    bucket=settings.MINIO_BUCKET,
                     object_key=preview_key,
                     data=f,
                     content_type="video/mp4",
                 )
 
-            with open(thumb_path, "rb") as f:
-                await storage.upload(
-                    bucket="daragent",
-                    object_key=thumb_key,
-                    data=f,
-                    content_type="image/jpeg",
-                )
+            bucket = settings.MINIO_BUCKET
+            thumbnail_key: str | None = None
+            if os.path.exists(thumb_path) and os.path.getsize(thumb_path) > 0:
+                with open(thumb_path, "rb") as f:
+                    await storage.upload(
+                        bucket=bucket,
+                        object_key=thumb_key,
+                        data=f,
+                        content_type="image/jpeg",
+                    )
+                thumbnail_key = thumb_key
 
+            ttl = settings.STORAGE_SIGNED_URL_TTL_SECONDS
             preview_url = await storage.generate_presigned_url(
-                bucket="daragent",
+                bucket=bucket,
                 object_key=preview_key,
-                expires_in=3600,
+                expires_in=ttl,
             )
-            thumbnail_url = await storage.generate_presigned_url(
-                bucket="daragent",
-                object_key=thumb_key,
-                expires_in=3600,
+            thumbnail_url = (
+                await storage.generate_presigned_url(
+                    bucket=bucket,
+                    object_key=thumb_key,
+                    expires_in=ttl,
+                )
+                if thumbnail_key
+                else None
             )
 
             return {
                 "preview_url": preview_url,
                 "preview_thumbnail_url": thumbnail_url,
+                "preview_object_key": preview_key,
+                "preview_thumbnail_object_key": thumbnail_key,
+                "bucket": bucket,
             }
 
     async def _download_video(self, url: str, output_path: str):
@@ -165,13 +177,16 @@ class PreviewGenerationService:
                 y=self._drawtext_y,
             )
 
-            audio = ffmpeg.input(input_path).audio
+            # Lite greetings may have no voice track; do not require audio.
+            has_audio = any(
+                s.get("codec_type") == "audio" for s in probe.get("streams", [])
+            )
+            streams = [video, ffmpeg.input(input_path).audio] if has_audio else [video]
 
             (
                 ffmpeg
                 .output(
-                    video,
-                    audio,
+                    *streams,
                     output_path,
                     vcodec="libx264",
                     acodec="aac",

@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import NotFoundException, ValidationException
 from app.models.delivery import Delivery, DeliveryLink, ShareEvent
+from app.models.generation import Generation
 from app.repositories.delivery import DeliveryRepository
 from app.repositories.projects import ProjectRepository
 from app.schemas.delivery import (
@@ -15,6 +16,7 @@ from app.schemas.delivery import (
     DeliveryResponse,
     PublicShareView,
 )
+from app.workers.utils import refresh_signed_urls
 
 
 class DeliveryService:
@@ -167,15 +169,21 @@ class DeliveryService:
             await self.repo.increment_link_views(link.id)
             await self.repo.track_referral_view(link.id)
 
-        generation = await self.repo.get_latest_generation(link.project_id)
-        output = generation.output_json if generation else {}
+        # Bind the link to its generation: a newer failed attempt must not
+        # replace the video the recipient was sent.
+        generation = await self.db.get(Generation, link.generation_id)
+        if generation is None or generation.status != "completed":
+            raise NotFoundException("Видео для этой ссылки недоступно")
+        output = await refresh_signed_urls(generation.output_json)
+        if not output.get("video_url"):
+            raise NotFoundException("Видео для этой ссылки недоступно")
 
         return PublicShareView(
             project_id=link.project_id,
             title=None,
             status="ready",
             recipient_name=None,
-            video_url=output.get("video_url"),
+            video_url=output["video_url"],
             thumbnail_url=output.get("thumbnail_url"),
             duration_sec=output.get("duration_sec"),
             referral_code=link.referral_code if hasattr(link, "referral_code") else None,

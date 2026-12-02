@@ -58,11 +58,12 @@ async def test_start_generation_creates_records(db_session, test_user):
         select(GenerationStep).where(GenerationStep.generation_id == generation.id)
     )
     steps = steps_result.scalars().all()
-    assert len(steps) == 3
+    assert len(steps) == 4
     step_codes = [s.step_code for s in steps]
     assert "script" in step_codes
     assert "voice" in step_codes
     assert "video" in step_codes
+    assert "preview" in step_codes
 
     job_result = await db_session.execute(
         select(GenerationJob).where(GenerationJob.generation_id == generation.id)
