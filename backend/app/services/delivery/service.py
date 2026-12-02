@@ -148,7 +148,12 @@ class DeliveryService:
         return DeliveryResponse.model_validate(delivery)
 
     async def get_public_share(
-        self, token: str, password: str | None = None, track: bool = True
+        self,
+        token: str,
+        password: str | None = None,
+        track: bool = True,
+        *,
+        allow_password_required: bool = False,
     ) -> PublicShareView:
         token_hash = hashlib.sha256(token.encode()).hexdigest()
         link = await self.repo.get_link_by_token(token_hash)
@@ -163,6 +168,13 @@ class DeliveryService:
 
         if link.password_hash:
             if not password:
+                if allow_password_required:
+                    # The public embed page needs a form, not a password in the URL.
+                    return PublicShareView(
+                        project_id=link.project_id,
+                        status="password_required",
+                        password_required=True,
+                    )
                 raise ValidationException("Требуется пароль")
             if hashlib.sha256(password.encode()).hexdigest() != link.password_hash:
                 raise ValidationException("Неверный пароль")
@@ -191,6 +203,7 @@ class DeliveryService:
             width=output.get("width"),
             height=output.get("height"),
             referral_code=link.referral_code if hasattr(link, "referral_code") else None,
+            password_required=False,
         )
 
     async def track_share_event(

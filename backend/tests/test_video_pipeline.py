@@ -25,14 +25,24 @@ def _box(kind: bytes, payload: bytes) -> bytes:
     return struct.pack(">I", 8 + len(payload)) + kind + payload
 
 
-def valid_mp4(duration_sec: int = 6) -> bytes:
-    """A structurally valid MP4 (no ffprobe needed) for unit tests."""
+def valid_mp4(duration_sec: int = 6, tkhd_version: int = 0) -> bytes:
+    """A structurally valid MP4 (no ffprobe needed) for unit tests.
+
+    Width/height are placed at the real ISO BMFF tkhd offsets: 76/80 for
+    version 0 and 88/92 for version 1.
+    """
     ftyp = _box(b"ftyp", b"isom" + struct.pack(">I", 0x200) + b"isomiso2mp41")
     mvhd_payload = bytearray(100)
     struct.pack_into(">I", mvhd_payload, 12, 1000)  # timescale
     struct.pack_into(">I", mvhd_payload, 16, duration_sec * 1000)  # duration
-    tkhd_payload = bytearray(84)
-    struct.pack_into(">II", tkhd_payload, 68, 720 << 16, 1280 << 16)
+    if tkhd_version == 1:
+        tkhd_payload = bytearray(96)
+        tkhd_payload[0] = 1
+        width_offset = 88
+    else:
+        tkhd_payload = bytearray(84)
+        width_offset = 76
+    struct.pack_into(">II", tkhd_payload, width_offset, 720 << 16, 1280 << 16)
     moov = _box(b"moov", _box(b"mvhd", bytes(mvhd_payload)) + _box(b"tkhd", bytes(tkhd_payload)))
     mdat = _box(b"mdat", b"\x00" * 64)
     return ftyp + moov + mdat
@@ -72,6 +82,14 @@ async def test_valid_mp4_probe_reads_duration_from_file(monkeypatch):
     monkeypatch.setattr(settings, "FFPROBE_PATH", "")
     probe = await probe_video(valid_mp4())
     assert probe.duration_sec == 6.0
+    assert (probe.width, probe.height) == (720, 1280)
+    validate_lite_video(probe)
+
+
+@pytest.mark.asyncio
+async def test_structural_probe_reads_version1_tkhd_dimensions(monkeypatch):
+    monkeypatch.setattr(settings, "FFPROBE_PATH", "")
+    probe = await probe_video(valid_mp4(tkhd_version=1))
     assert (probe.width, probe.height) == (720, 1280)
     validate_lite_video(probe)
 

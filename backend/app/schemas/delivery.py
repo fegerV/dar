@@ -53,6 +53,7 @@ class PublicShareView(BaseModel):
     width: int | None = None
     height: int | None = None
     referral_code: str | None = None
+    password_required: bool = False
 
     model_config = {"from_attributes": True}
 

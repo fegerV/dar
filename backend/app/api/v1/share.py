@@ -29,6 +29,81 @@ def _escape(value: object) -> str:
     return html.escape(str(value if value is not None else ""), quote=True)
 
 
+def _json_for_script(value: object) -> str:
+    """Serialize JSON safely for embedding inside an HTML <script> tag."""
+    return (
+        json.dumps(value, ensure_ascii=False)
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+    )
+
+
+def _password_form_html(token: str) -> str:
+    """Public gate for a protected link; the password stays in the POST body."""
+    token_json = _json_for_script(token)
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Daragent — protected greeting</title>
+</head>
+<body>
+    <div id="gate">
+        <h1>This greeting is password protected</h1>
+        <form onsubmit="unlock(event)">
+            <input id="share-password" type="password" autocomplete="current-password" required>
+            <button type="submit">Open greeting</button>
+        </form>
+        <p id="password-error" role="alert"></p>
+    </div>
+    <script>
+    const TOKEN = {token_json};
+    async function unlock(event) {{
+        event.preventDefault();
+        const password = document.getElementById("share-password").value;
+        const error = document.getElementById("password-error");
+        error.textContent = "";
+        try {{
+            const cookieMatch = document.cookie.match(/(?:^|; )csrf_token=([^;]*)/);
+            const csrfToken = cookieMatch ? decodeURIComponent(cookieMatch[1]) : "";
+            const response = await fetch(`/api/v1/share/${{encodeURIComponent(TOKEN)}}/access`, {{
+                method: "POST",
+                headers: {{
+                    "Content-Type": "application/json",
+                    "X-CSRF-Token": csrfToken,
+                    "X-Requested-With": "XMLHttpRequest",
+                }},
+                credentials: "same-origin",
+                body: JSON.stringify({{password}}),
+            }});
+            if (!response.ok) throw new Error("Invalid password or expired link");
+            const data = await response.json();
+            const videoUrl = new URL(data.video_url || "", window.location.href);
+            if (!["http:", "https:"].includes(videoUrl.protocol)) {{
+                throw new Error("Invalid video URL");
+            }}
+            const video = document.createElement("video");
+            video.controls = true;
+            video.playsInline = true;
+            video.preload = "metadata";
+            video.src = videoUrl.href;
+            if (data.thumbnail_url) {{
+                const poster = new URL(data.thumbnail_url, window.location.href);
+                if (["http:", "https:"].includes(poster.protocol)) video.poster = poster.href;
+            }}
+            document.getElementById("gate").remove();
+            document.body.appendChild(video);
+        }} catch (err) {{
+            error.textContent = err instanceof Error ? err.message : "Could not open the greeting";
+        }}
+    }}
+    </script>
+</body>
+</html>"""
+
+
 @router.get("/{token}", response_model=PublicShareView)
 async def get_public_share(
     token: str,
@@ -66,7 +141,9 @@ async def get_share_embed(
 ):
     """HTML page with Open Graph and Twitter Card metadata for social sharing."""
     service = DeliveryService(db)
-    view = await service.get_public_share(token)
+    view = await service.get_public_share(token, allow_password_required=True)
+    if view.password_required:
+        return HTMLResponse(content=_password_form_html(token), status_code=200)
 
     base_url = str(request.base_url).rstrip("/") if request else ""
     share_url = f"{base_url}/share/{quote(token, safe='')}"
@@ -83,12 +160,7 @@ async def get_share_embed(
 
     # Escape every interpolation and serialise data with JSON (not f-string
     # string building) to avoid attribute/script injection from shared titles.
-    payload = (
-        json.dumps(view.model_dump(mode="json"), ensure_ascii=False)
-        .replace("<", "\\u003c")
-        .replace(">", "\\u003e")
-        .replace("&", "\\u0026")
-    )
+    payload = _json_for_script(view.model_dump(mode="json"))
 
     html_document = f"""<!DOCTYPE html>
 <html lang="en">

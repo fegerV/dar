@@ -423,6 +423,12 @@ def _probe_mp4_structurally(data: bytes) -> VideoProbe:
         raise InvalidVideoError("MP4 is missing mvhd/tkhd boxes")
     if mvhd[1] - mvhd[0] < 20 or tkhd[1] - tkhd[0] < 84:
         raise InvalidVideoError("MP4 header boxes are truncated")
+    tkhd_version = data[tkhd[0]]
+    # ISO BMFF tkhd payload: v0 width/height are at 76/80, v1 at 88/92
+    # (version 1 has 64-bit creation/modification/duration fields).
+    required_tkhd_bytes = 96 if tkhd_version == 1 else 84
+    if tkhd[1] - tkhd[0] < required_tkhd_bytes:
+        raise InvalidVideoError("MP4 tkhd box is truncated")
     version = data[mvhd[0]]
     if version == 1:
         timescale = struct.unpack_from(">I", data, mvhd[0] + 20)[0]
@@ -432,10 +438,9 @@ def _probe_mp4_structurally(data: bytes) -> VideoProbe:
         duration = struct.unpack_from(">I", data, mvhd[0] + 16)[0]
     if not timescale or not duration:
         raise InvalidVideoError("MP4 has no duration")
-    tkhd_version = data[tkhd[0]]
-    offset = 76 if tkhd_version == 1 else 64
-    width = struct.unpack_from(">I", data, tkhd[0] + offset + 4)[0] >> 16
-    height = struct.unpack_from(">I", data, tkhd[0] + offset + 8)[0] >> 16
+    width_offset = 88 if tkhd_version == 1 else 76
+    width = struct.unpack_from(">I", data, tkhd[0] + width_offset)[0] >> 16
+    height = struct.unpack_from(">I", data, tkhd[0] + width_offset + 4)[0] >> 16
     return VideoProbe(
         duration_sec=float(duration) / float(timescale),
         width=int(width),

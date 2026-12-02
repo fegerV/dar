@@ -72,11 +72,11 @@ class RefreshTokenRepository:
             delete(RefreshToken).where(RefreshToken.user_id == user_id)
         )
         await self.db.flush()
-        return result.rowcount
+        return int(result.rowcount or 0)
 
     async def cleanup_expired(self) -> int:
         result = await self.db.execute(
             delete(RefreshToken).where(RefreshToken.expires_at < datetime.now(UTC))
         )
         await self.db.flush()
-        return result.rowcount
+        return int(result.rowcount or 0)
