@@ -1,4 +1,5 @@
 """Basic payment endpoint tests."""
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -35,8 +36,15 @@ async def test_webhook_idempotency(db_session, test_user):
 
     service = PaymentService(db_session)
 
-    # Mock webhook signature verification for test
+    # Mock webhook signature and the trusted API re-check for test
     service.yookassa.verify_webhook_signature = lambda body, sig: True
+    service.yookassa.get_payment = AsyncMock(
+        return_value={
+            "id": "ext_123",
+            "status": "succeeded",
+            "amount": {"value": "590.00", "currency": "RUB"},
+        }
+    )
 
     webhook_body = {
         "event": "payment.succeeded",

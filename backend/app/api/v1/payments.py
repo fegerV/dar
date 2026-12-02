@@ -1,14 +1,12 @@
+import ipaddress
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, Header, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.dependencies import get_current_user
-from app.core.exceptions import ConflictException, NotFoundException, ValidationException
-from app.models.payment import Payment
-from app.repositories.projects import ProjectRepository
 from app.schemas.payment import (
     EntitlementResponse,
     PaymentCreate,
@@ -17,6 +15,7 @@ from app.schemas.payment import (
     WalletResponse,
 )
 from app.services.entitlements.service import EntitlementService
+from app.services.payments.checkout import CheckoutService
 from app.services.payments.service import PaymentService
 
 router = APIRouter(prefix="/payments", tags=["Payments"])
@@ -37,52 +36,13 @@ async def create_payment(
     body: PaymentCreate,
     db: AsyncSession = Depends(get_db),
     current_user=Depends(get_current_user),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
-    project_repo = ProjectRepository(db)
-    project = await project_repo.get_by_id(project_id, current_user.id)
-    if project is None:
-        raise NotFoundException("Проект не найден")
-
-    if project.paid_rub and project.paid_rub > 0:
-        raise ConflictException("Оплата для этого проекта уже существует")
-
-    existing_paid = await db.execute(
-        select(Payment).where(
-            Payment.project_id == project_id,
-            Payment.user_id == current_user.id,
-            Payment.status == "paid",
-        )
-    )
-    if existing_paid.scalar_one_or_none() is not None:
-        raise ConflictException("Оплата для этого проекта уже существует")
-
-    service = PaymentService(db)
-    amount = float(project.price_rub)
-
-    if amount <= 0:
-        raise NotFoundException("Сумма оплаты должна быть больше нуля")
-
-    wallet = await service.wallet_service.get_or_create_wallet(current_user.id)
-    bonus_available = float(wallet.bonus_balance or 0)
-    bonus_to_use = min(bonus_available, amount)
-    remaining = amount - bonus_to_use
-
-    if bonus_to_use > 0:
-        try:
-            await service.wallet_service.debit_bonus(current_user.id, bonus_to_use)
-        except ValidationException:
-            remaining = amount
-
-    if remaining <= 0:
-        project.paid_rub = float(project.price_rub)
-        await project_repo.update(project)
-        await db.commit()
-        return await service.create_payment(
-            current_user.id, project_id, amount=0.0, method=body.method
-        )
-
-    return await service.create_payment(
-        current_user.id, project_id, amount=remaining, method=body.method
+    # All checkout rules (bonus debit, Decimal amounts, idempotency, provider
+    # call) live in one service; the route only transports the request.
+    service = CheckoutService(db)
+    return await service.checkout(
+        current_user.id, project_id, body, idempotency_key=idempotency_key
     )
 
 
@@ -96,22 +56,41 @@ async def get_payment(
     return await service.get_payment(payment_id, current_user.id)
 
 
+def _trusted_client_ip(request: Request) -> str | None:
+    """Only honour X-Forwarded-For when the peer is a configured proxy."""
+    peer = request.client.host if request.client else None
+    forwarded = request.headers.get("X-Forwarded-For")
+    if not forwarded or not peer:
+        return peer
+    networks = []
+    for chunk in settings.TRUSTED_PROXY_IPS.split(","):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        try:
+            networks.append(ipaddress.ip_network(chunk, strict=False))
+        except ValueError:
+            continue
+    if not networks:
+        return peer
+    try:
+        if not any(ipaddress.ip_address(peer) in net for net in networks):
+            return peer
+    except ValueError:
+        return peer
+    return forwarded.split(",")[0].strip() or peer
+
+
 @router.post("/webhook/yookassa", response_model=PaymentWebhookResponse)
 async def yookassa_webhook(request: Request, db: AsyncSession = Depends(get_db)):
     raw_body = await request.body()
     body = await request.json()
     signature = request.headers.get("X-Yookassa-Signature")
 
-    # YooKassa sits behind proxies; prefer the left-most forwarded address.
-    forwarded_for = request.headers.get("X-Forwarded-For")
-    client_ip: str | None
-    if forwarded_for:
-        client_ip = forwarded_for.split(",")[0].strip()
-    else:
-        client_ip = request.client.host if request.client else None
-
     service = PaymentService(db)
-    result = await service.handle_webhook(raw_body, body, signature, client_ip)
+    result = await service.handle_webhook(
+        raw_body, body, signature, _trusted_client_ip(request)
+    )
     return PaymentWebhookResponse(**result)
 
 

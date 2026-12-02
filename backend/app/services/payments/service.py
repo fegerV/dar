@@ -576,9 +576,12 @@ class PaymentService:
             logger.warning("Rejected YooKassa webhook: invalid signature")
             raise ValidationException("Invalid webhook signature")
 
-        event = body.get("event")
-        payment_id = body.get("object", {}).get("id")
-        status = body.get("object", {}).get("status")
+        from app.services.payments.checkout import CheckoutService, money
+
+        event = body.get("event") or "payment.updated"
+        obj = body.get("object") or {}
+        remote_id = obj.get("id")
+        status = str(obj.get("status") or "").lower()
 
         metadata_payment_id = body.get("metadata", {}).get("payment_id")
         payment = None
@@ -587,43 +590,70 @@ class PaymentService:
                 payment = await self.payment_repo.get_by_id(UUID(metadata_payment_id))
             except (ValueError, AttributeError):
                 payment = None
-        if payment is None and payment_id:
-            from sqlalchemy import select
+        if payment is None and remote_id:
             result = await self.db.execute(
-                select(Payment).where(Payment.external_payment_id == payment_id)
+                select(Payment).where(Payment.external_payment_id == remote_id)
             )
             payment = result.scalar_one_or_none()
 
         if payment is None:
-            logger.warning("YooKassa webhook for unknown payment: %s", payment_id)
+            logger.warning("YooKassa webhook for unknown payment: %s", remote_id)
             return {"received": True, "status": "ignored"}
 
-        payment.provider_payload = body
-        paid_at = None
+        # Never trust notification contents alone: compare id, amount, currency
+        # and status with the payment object from YooKassa's API.
+        if settings.YOOKASSA_VERIFY_VIA_API:
+            if not remote_id or not await self._verify_with_provider(payment, remote_id):
+                logger.warning("YooKassa webhook mismatch for payment %s", payment.id)
+                raise ValidationException("Webhook does not match the provider payment")
+            status = await self._provider_status(remote_id) or status
 
-        if event == "payment.succeeded" or status == "succeeded":
-            # Idempotency: never credit a wallet twice for the same payment.
-            if payment.status == "paid":
-                return {"received": True, "payment_id": str(payment.id), "status": "already_processed"}
+        rank = {
+            "pending": 0,
+            "waiting_for_capture": 1,
+            "authorized": 2,
+            "succeeded": 3,
+        }
+        current_rank = rank.get(payment.status, -1)
+        succeeded = event == "payment.succeeded" or status == "succeeded"
+        canceled = event == "payment.canceled" or status in ("canceled", "refunded")
+        authorized = event == "payment.waiting_for_capture" or status == "waiting_for_capture"
+
+        # A newer notification must never be rolled back by an older one.
+        if succeeded and current_rank < 3:
             payment.status = "paid"
-            paid_at = datetime.now(UTC)
-            payment.paid_at = paid_at
-            await self.wallet_service.credit(payment.user_id, payment.amount_rub)
+            payment.paid_at = datetime.now(UTC)
+            total = money(payment.amount_rub) + money(payment.bonus_amount_rub)
+            if payment.project_id is None:
+                await self._credit_once(payment, money(payment.amount_rub))
+            else:
+                from app.repositories.projects import ProjectRepository
+
+                project_repo = ProjectRepository(self.db)
+                project = await project_repo.get_by_id(payment.project_id, payment.user_id)
+                if project is None:
+                    raise ValidationException("Проект для оплаты не найден")
+                project.paid_rub = float(total)
+                await project_repo.update(project)
+                await self._credit_once(payment, money(payment.amount_rub), ledger=False)
 
             from app.services.referrals.service import ReferralService
-            referral_service = ReferralService(self.db)
-            await referral_service.mark_referral_completed(payment.user_id)
-        elif event == "payment.canceled" or status == "canceled":
+
+            await ReferralService(self.db).mark_referral_completed(payment.user_id)
+        elif canceled and payment.status not in ("paid", "refunded", "failed"):
             payment.status = "failed"
-        elif event == "payment.waiting_for_capture" or status == "waiting_for_capture":
+            await CheckoutService(self.db).refund(payment, "Возврат бонусов при отмене оплаты")
+        elif authorized and current_rank < 1:
             payment.status = "authorized"
 
+        payment.provider_payload = body
         await self.db.commit()
 
         from app.services.webhooks import dispatch_webhook_event
+
         await dispatch_webhook_event(
             self.db,
-            event or "payment.updated",
+            event,
             {
                 "payment_id": str(payment.id),
                 "user_id": str(payment.user_id),
@@ -631,8 +661,56 @@ class PaymentService:
                 "amount_rub": float(payment.amount_rub),
             },
         )
+        result_status = (
+            "already_processed" if payment.status == "paid" and not succeeded and current_rank >= 3
+            else payment.status
+        )
+        return {"received": True, "payment_id": str(payment.id), "status": result_status}
 
-        return {"received": True, "payment_id": str(payment.id), "status": payment.status}
+    async def _provider_status(self, remote_id: str) -> str | None:
+        remote = await self.yookassa.get_payment(remote_id)
+        return str(remote.get("status") or "").lower() or None
+
+    async def _verify_with_provider(self, payment: Payment, remote_id: str) -> bool:
+        from app.services.payments.checkout import money
+
+        remote = await self.yookassa.get_payment(remote_id)
+        if str(remote.get("id")) != str(payment.external_payment_id or remote_id):
+            return False
+        amount_data = remote.get("amount") or {}
+        expected = money(payment.amount_rub) + money(payment.bonus_amount_rub)
+        if money(amount_data.get("value")) != expected:
+            return False
+        if str(amount_data.get("currency") or "RUB").upper() != (payment.currency or "RUB"):
+            return False
+        return True
+
+    async def _credit_once(self, payment: Payment, amount, *, ledger: bool = True) -> None:
+        """Credit a top-up wallet at most once for a given payment."""
+        from app.models.payment import LedgerTransaction
+
+        existing = await self.db.scalar(
+            select(LedgerTransaction).where(
+                LedgerTransaction.reference_id == payment.id,
+                LedgerTransaction.type == "payment",
+            )
+        )
+        if existing is not None:
+            return
+        if amount > 0:
+            await self.wallet_service.credit(payment.user_id, float(amount))
+        if ledger:
+            self.db.add(
+                LedgerTransaction(
+                    user_id=payment.user_id,
+                    wallet_id=(await self.wallet_repo.get_by_user_id(payment.user_id)).id,
+                    type="payment",
+                    amount_rub=float(amount),
+                    is_bonus=False,
+                    reason=f"Оплата {payment.id}",
+                    reference_id=payment.id,
+                )
+            )
 
     async def get_payment(self, payment_id: UUID, user_id: UUID | None = None) -> PaymentResponse:
         payment = await self.payment_repo.get_by_id(payment_id)

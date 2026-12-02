@@ -8,6 +8,9 @@ class PaymentCreate(BaseModel):
     method: str = Field(..., pattern="^(bank_card|sbp|wallet|promo|bonus)$")
     promo_code: str | None = None
     return_url: str | None = None
+    # Stable client operation key. Retries with the same key return the same
+    # payment instead of debiting bonuses twice.
+    idempotency_key: str | None = None
 
 
 class PaymentResponse(BaseModel):

@@ -47,6 +47,12 @@ class Settings(BaseSettings):
         "2a02:5180::/32"
     )
     YOOKASSA_RETURN_URL: str = "http://localhost:8000/api/v1/payments/callback"
+    # Before applying a webhook, re-fetch the payment from YooKassa and compare
+    # id, amount, currency and status. Disable only in isolated test runs.
+    YOOKASSA_VERIFY_VIA_API: bool = True
+    # Comma-separated CIDRs allowed to set X-Forwarded-For. Empty = trust only
+    # the direct socket peer.
+    TRUSTED_PROXY_IPS: str = ""
 
     # One-time token guarding POST /admin/setup (first-admin bootstrap).
     # When empty, the endpoint is allowed only outside production.
