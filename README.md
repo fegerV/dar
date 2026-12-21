@@ -12,11 +12,15 @@
 ## Быстрый старт
 
 ```bash
-cp backend/.env.example backend/.env   # либо задайте переменные окружения
+cp backend/.env.example .env              # переменные для интерполяции docker compose
+cp backend/.env.example backend/.env      # переменные окружения бэкенда
+# заполните в .env обязательные пароли и секреты
 docker compose up --build -d
 ```
 
 `docker compose up` сначала выполняет одноразовый сервис `migrate` (`alembic upgrade head`), затем поднимает API, воркер и beat. Проверка готовности: `curl http://localhost:8000/health/detailed`.
+
+Порты PostgreSQL, Redis, MinIO, Prometheus, Grafana и cAdvisor привязаны только к `127.0.0.1`. Пароли обязательны (синтаксис `${VAR:?}`): `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `MINIO_SECRET_KEY`, `GRAFANA_ADMIN_PASSWORD`.
 
 Переменные, обязательные для production: `APP_SECRET_KEY`, `JWT_SECRET_KEY`, `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`, `YOOKASSA_SHOP_ID`, `YOOKASSA_SECRET_KEY`, `DATABASE_URL`.
 

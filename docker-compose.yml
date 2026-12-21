@@ -1,8 +1,8 @@
 # Container-internal addresses. env_file may still hold localhost URLs for
 # host-side development; these values take precedence inside the stack.
 x-backend-env: &backend-env
-  DATABASE_URL: postgresql+asyncpg://daragent:${POSTGRES_PASSWORD:-daragent}@postgres:5432/daragent
-  REDIS_URL: redis://:${REDIS_PASSWORD:-}@redis:6379/0
+  DATABASE_URL: postgresql+asyncpg://daragent:${POSTGRES_PASSWORD:?}@postgres:5432/daragent
+  REDIS_URL: redis://:${REDIS_PASSWORD:?}@redis:6379/0
   MINIO_ENDPOINT: minio:9000
 
 services:
@@ -11,9 +11,9 @@ services:
     environment:
       POSTGRES_DB: daragent
       POSTGRES_USER: daragent
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-daragent}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -26,10 +26,10 @@ services:
   redis:
     image: redis:7-alpine
     environment:
-      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
     command: sh -c 'exec redis-server --requirepass "$$REDIS_PASSWORD"'
     ports:
-      - "${REDIS_PORT:-6379}:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     healthcheck:
       test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
       interval: 5s
@@ -42,10 +42,10 @@ services:
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-minioadmin}
-      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:?}
     ports:
-      - "${MINIO_PORT:-9000}:9000"
-      - "${MINIO_CONSOLE:-9001}:9001"
+      - "127.0.0.1:${MINIO_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE:-9001}:9001"
     volumes:
       - miniodata:/data
     healthcheck:
@@ -149,7 +149,7 @@ services:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: daragent
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-daragent}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
       POSTGRES_DB: daragent
       POSTGRES_HOST: postgres
     volumes:
@@ -164,7 +164,7 @@ services:
   prometheus:
     image: prom/prometheus:latest
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     volumes:
       - ./scripts/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus_data:/prometheus
@@ -179,9 +179,9 @@ services:
   grafana:
     image: grafana/grafana-enterprise:latest
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?}
     volumes:
       - ./scripts/grafana-dashboards.json:/etc/grafana/provisioning/dashboards/dashboard.json:ro
       - ./scripts/grafana-datasource.yml:/etc/grafana/provisioning/datasources/datasource.yml:ro
@@ -193,7 +193,7 @@ services:
   cadvisor:
     image: gcr.io/cadvisor/cadvisor:latest
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     volumes:
       - /:/rootfs:ro
       - /var/run:/var/run:ro
