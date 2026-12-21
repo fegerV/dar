@@ -325,3 +325,88 @@ async def test_paid_project_regeneration_limit_blocks_new_idempotency_keys(
         ).scalars().all()
     )
     assert count == 3
+
+
+@pytest.mark.asyncio
+async def test_failed_generation_does_not_consume_regeneration_quota(
+    db_session, test_user, monkeypatch
+):
+    from app.core.config import settings
+    from app.services.generations.service import GenerationService
+
+    monkeypatch.setattr(settings, "MAX_REGENERATIONS", 3)
+    project = Project(
+        owner_user_id=test_user.id,
+        title="Paid Project",
+        status="brief_completed",
+        price_rub=590.0,
+        paid_rub=590.0,
+    )
+    db_session.add(project)
+    await db_session.commit()
+    await db_session.refresh(project)
+
+    service = GenerationService(db_session)
+    last = None
+    for index in range(3):
+        last = await service.start_generation(
+            project.id,
+            test_user.id,
+            GenerationStartRequest(
+                force_regenerate=True, variables={}, idempotency_key=f"quota-{index}"
+            ),
+        )
+    assert last is not None
+    failed = await db_session.get(Generation, last.id)
+    failed.status = "failed"
+    await db_session.commit()
+
+    response = await service.start_generation(
+        project.id,
+        test_user.id,
+        GenerationStartRequest(
+            force_regenerate=True, variables={}, idempotency_key="quota-after-failure"
+        ),
+    )
+    assert response.status == "queued"
+
+
+@pytest.mark.asyncio
+async def test_regeneration_limit_locks_project_row(db_session, test_user, monkeypatch):
+    from app.core.config import settings
+    from app.services.generations.service import GenerationService
+
+    monkeypatch.setattr(settings, "MAX_REGENERATIONS", 3)
+    project = Project(
+        owner_user_id=test_user.id,
+        title="Paid Project",
+        status="brief_completed",
+        price_rub=590.0,
+        paid_rub=590.0,
+    )
+    db_session.add(project)
+    await db_session.commit()
+    await db_session.refresh(project)
+
+    statements = []
+    real_execute = db_session.execute
+
+    async def record_execute(statement, *args, **kwargs):
+        statements.append(statement)
+        return await real_execute(statement, *args, **kwargs)
+
+    monkeypatch.setattr(db_session, "execute", record_execute)
+    await GenerationService(db_session).start_generation(
+        project.id,
+        test_user.id,
+        GenerationStartRequest(force_regenerate=True, variables={}),
+    )
+
+    assert any(
+        getattr(statement, "_for_update_arg", None) is not None
+        and any(
+            getattr(table, "name", "") == "projects"
+            for table in statement.get_final_froms()
+        )
+        for statement in statements
+    )

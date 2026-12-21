@@ -166,12 +166,18 @@ class GenerationService:
         )
         if not ((project.paid_rub or 0) > 0 or paid_payment is not None):
             return
+        # Serialize concurrent regeneration attempts on the same project.
+        await self.db.execute(
+            select(Project.id).where(Project.id == project_id).with_for_update()
+        )
         generations_count = await self.db.scalar(
             select(func.count())
             .select_from(Generation)
             .where(
                 Generation.project_id == project_id,
                 Generation.type == "final",
+                # A permanent provider failure must not burn a paid slot.
+                Generation.status != "failed",
             )
         )
         if int(generations_count or 0) >= settings.MAX_REGENERATIONS:
