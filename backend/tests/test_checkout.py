@@ -569,3 +569,49 @@ async def test_webhook_does_not_commit_before_transaction_end(
     await db_session.refresh(payment)
     assert float(wallet.balance_rub) == 0.0
     assert payment.status == "pending"
+
+
+@pytest.mark.asyncio
+async def test_pending_without_external_id_retries_provider_with_same_key(
+    db_session, test_user
+):
+    project = await _project(db_session, test_user, price=590.0)
+    wallet = await _wallet(db_session, test_user, bonus=100.0)
+    checkout = CheckoutService(db_session)
+    checkout.yookassa.create_payment = AsyncMock(
+        side_effect=[
+            RuntimeError("provider timeout"),
+            {
+                "id": "ext-retry-ok",
+                "status": "pending",
+                "confirmation": {"confirmation_url": "https://yookassa.test/retry"},
+            },
+        ]
+    )
+    body = PaymentCreate(method="bank_card", idempotency_key="pending-retry")
+    with pytest.raises(RuntimeError, match="provider timeout"):
+        await checkout.checkout(test_user.id, project.id, body)
+
+    rows = (
+        await db_session.execute(select(Payment).where(Payment.project_id == project.id))
+    ).scalars().all()
+    assert len(rows) == 1
+    payment_id = rows[0].id
+    assert rows[0].status == "pending"
+    assert rows[0].external_payment_id is None
+
+    response = await checkout.checkout(test_user.id, project.id, body)
+    assert response.id == payment_id
+    assert response.confirmation_url == "https://yookassa.test/retry"
+    assert checkout.yookassa.create_payment.await_count == 2
+    first_call = checkout.yookassa.create_payment.await_args_list[0]
+    second_call = checkout.yookassa.create_payment.await_args_list[1]
+    assert second_call.kwargs["idempotency_key"] == str(payment_id)
+    assert second_call.kwargs["idempotency_key"] == first_call.kwargs["idempotency_key"]
+    assert second_call.kwargs["amount"] == 490.0
+    rows = (
+        await db_session.execute(select(Payment).where(Payment.project_id == project.id))
+    ).scalars().all()
+    assert len(rows) == 1
+    await db_session.refresh(wallet)
+    assert float(wallet.bonus_balance) == 0.0

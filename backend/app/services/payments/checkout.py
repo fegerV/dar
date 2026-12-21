@@ -96,8 +96,14 @@ class CheckoutService:
             if matching
             else None
         )
-        if existing is not None and existing.status in ("pending", "paid", "authorized"):
+        if existing is not None and existing.status in ("paid", "authorized"):
             return self._response(existing)
+        if existing is not None and existing.status == "pending":
+            if existing.external_payment_id:
+                return self._response(existing)
+            # The row was committed before the provider call, which failed.
+            # Resume with the same Idempotence-Key (payment.id).
+            return await self._submit_to_provider(existing, project_id)
 
         project = await self.project_repo.get_by_id(project_id, user_id)
         if project is None:
@@ -190,19 +196,24 @@ class CheckoutService:
         await self.db.commit()
 
         # Stable provider key: a timeout retry resumes the same YooKassa payment.
+        return await self._submit_to_provider(payment, project_id)
+
+    async def _submit_to_provider(
+        self, payment: Payment, project_id: UUID
+    ) -> PaymentResponse:
         provider_payment = await self.yookassa.create_payment(
-            amount=float(remaining),
-            currency="RUB",
+            amount=float(money(payment.amount_rub)),
+            currency=payment.currency or "RUB",
             description=f"Поздравление #{project_id}",
             idempotency_key=str(payment.id),
             metadata={"payment_id": str(payment.id), "project_id": str(project_id)},
         )
         payment.external_payment_id = provider_payment.get("id")
         payment.provider_payload = provider_payment
-        confirmation = provider_payment.get("confirmation") or {}
         await self.db.commit()
 
         response = self._response(payment)
+        confirmation = provider_payment.get("confirmation") or {}
         if confirmation.get("confirmation_url"):
             response.confirmation_url = confirmation["confirmation_url"]
         return response
