@@ -95,15 +95,18 @@ class ReferralService:
         if referral is None:
             return None
 
-        payment_service = PaymentService(self.db)
-        await payment_service.wallet_service.credit(
-            referral.referrer_user_id, self.REFERRER_BONUS_RUB, bonus=True
-        )
-        await payment_service.wallet_service.credit(
-            user_id, self.REFEREE_BONUS_RUB, bonus=True
-        )
+        from app.services.payments.checkout import money
 
-        await self.db.commit()
+        payment_service = PaymentService(self.db)
+        wallet_service = payment_service.wallet_service
+        for wallet_user_id, bonus in (
+            (referral.referrer_user_id, self.REFERRER_BONUS_RUB),
+            (user_id, self.REFEREE_BONUS_RUB),
+        ):
+            wallet = await wallet_service.get_wallet_with_lock(wallet_user_id)
+            wallet.bonus_balance = float(money(wallet.bonus_balance) + money(bonus))
+            wallet.updated_at = datetime.now(UTC)
+        await self.db.flush()
         return ReferralResponse.model_validate(referral)
 
     async def record_referral_attribution(self, referral_id: UUID) -> None:

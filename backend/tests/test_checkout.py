@@ -160,7 +160,7 @@ async def test_stale_webhook_cannot_rollback_paid(db_session, test_user):
     )
     await db_session.refresh(payment)
     assert payment.status == "paid"
-    assert result["status"] == "paid"
+    assert result["status"] == "already_processed"
 
 
 @pytest.mark.asyncio
@@ -421,3 +421,151 @@ async def test_webhook_uses_provider_status_not_body_event(db_session, test_user
     await db_session.refresh(payment)
     assert payment.status == "pending"
     assert result["status"] != "paid"
+
+
+@pytest.mark.asyncio
+async def test_project_payment_does_not_credit_wallet_and_replay_is_noop(
+    db_session, test_user
+):
+    project = await _project(db_session, test_user, price=590.0)
+    wallet = await _wallet(db_session, test_user)
+    payment = Payment(
+        user_id=test_user.id,
+        project_id=project.id,
+        provider_id=uuid4(),
+        status="pending",
+        method="bank_card",
+        currency="RUB",
+        amount_rub=590.0,
+        bonus_amount_rub=0,
+        discount_rub=0,
+        external_payment_id="ext-project-credit",
+        provider_payload={},
+    )
+    db_session.add(payment)
+    await db_session.commit()
+
+    service = PaymentService(db_session)
+    service.yookassa.get_payment = AsyncMock(
+        return_value={
+            "id": "ext-project-credit",
+            "status": "succeeded",
+            "amount": {"value": "590.00", "currency": "RUB"},
+        }
+    )
+    body = {
+        "event": "payment.succeeded",
+        "metadata": {"payment_id": str(payment.id)},
+        "object": {"id": "ext-project-credit", "status": "succeeded"},
+    }
+    await service.handle_webhook(b"{}", body, client_ip="185.71.76.10")
+    await db_session.refresh(wallet)
+    await db_session.refresh(project)
+    assert float(wallet.balance_rub) == 0.0
+    assert float(project.paid_rub) == 590.0
+
+    second = await service.handle_webhook(b"{}", body, client_ip="185.71.76.10")
+    await db_session.refresh(wallet)
+    assert float(wallet.balance_rub) == 0.0
+    assert second["status"] == "already_processed"
+
+
+@pytest.mark.asyncio
+async def test_wallet_topup_credited_exactly_once(db_session, test_user):
+    wallet = await _wallet(db_session, test_user)
+    payment = Payment(
+        user_id=test_user.id,
+        project_id=None,
+        provider_id=uuid4(),
+        status="pending",
+        method="bank_card",
+        currency="RUB",
+        amount_rub=590.0,
+        bonus_amount_rub=0,
+        discount_rub=0,
+        external_payment_id="ext-topup-once",
+        provider_payload={},
+    )
+    db_session.add(payment)
+    await db_session.commit()
+
+    service = PaymentService(db_session)
+    service.yookassa.get_payment = AsyncMock(
+        return_value={
+            "id": "ext-topup-once",
+            "status": "succeeded",
+            "amount": {"value": "590.00", "currency": "RUB"},
+        }
+    )
+    body = {
+        "event": "payment.succeeded",
+        "metadata": {"payment_id": str(payment.id)},
+        "object": {"id": "ext-topup-once", "status": "succeeded"},
+    }
+    await service.handle_webhook(b"{}", body, client_ip="185.71.76.10")
+    await service.handle_webhook(b"{}", body, client_ip="185.71.76.10")
+    await db_session.refresh(wallet)
+    assert float(wallet.balance_rub) == 590.0
+    ledger = (
+        await db_session.execute(
+            select(LedgerTransaction).where(
+                LedgerTransaction.reference_id == payment.id,
+                LedgerTransaction.type == "payment",
+            )
+        )
+    ).scalars().all()
+    assert len(ledger) == 1
+
+
+@pytest.mark.asyncio
+async def test_webhook_does_not_commit_before_transaction_end(
+    db_session, test_user, monkeypatch
+):
+    wallet = await _wallet(db_session, test_user)
+    payment = Payment(
+        user_id=test_user.id,
+        project_id=None,
+        provider_id=uuid4(),
+        status="pending",
+        method="bank_card",
+        currency="RUB",
+        amount_rub=590.0,
+        bonus_amount_rub=0,
+        discount_rub=0,
+        external_payment_id="ext-atomic",
+        provider_payload={},
+    )
+    db_session.add(payment)
+    await db_session.commit()
+
+    from app.services.referrals.service import ReferralService
+
+    async def fail_after_credit(self, user_id):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(
+        ReferralService, "mark_referral_completed", fail_after_credit
+    )
+    service = PaymentService(db_session)
+    service.yookassa.get_payment = AsyncMock(
+        return_value={
+            "id": "ext-atomic",
+            "status": "succeeded",
+            "amount": {"value": "590.00", "currency": "RUB"},
+        }
+    )
+    with pytest.raises(RuntimeError, match="boom"):
+        await service.handle_webhook(
+            b"{}",
+            {
+                "event": "payment.succeeded",
+                "metadata": {"payment_id": str(payment.id)},
+                "object": {"id": "ext-atomic", "status": "succeeded"},
+            },
+            client_ip="185.71.76.10",
+        )
+    await db_session.rollback()
+    await db_session.refresh(wallet)
+    await db_session.refresh(payment)
+    assert float(wallet.balance_rub) == 0.0
+    assert payment.status == "pending"

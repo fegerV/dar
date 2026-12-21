@@ -4,6 +4,7 @@ import hmac
 import ipaddress
 import logging
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from uuid import UUID
 
 import httpx
@@ -587,14 +588,19 @@ class PaymentService:
         payment = None
         if metadata_payment_id:
             try:
-                payment = await self.payment_repo.get_by_id(UUID(metadata_payment_id))
+                payment_id = UUID(metadata_payment_id)
             except (ValueError, AttributeError):
-                payment = None
+                payment_id = None
+            if payment_id is not None:
+                payment = await self.db.scalar(
+                    select(Payment).where(Payment.id == payment_id).with_for_update()
+                )
         if payment is None and remote_id:
-            result = await self.db.execute(
-                select(Payment).where(Payment.external_payment_id == remote_id)
+            payment = await self.db.scalar(
+                select(Payment)
+                .where(Payment.external_payment_id == remote_id)
+                .with_for_update()
             )
-            payment = result.scalar_one_or_none()
 
         if payment is None:
             logger.warning("YooKassa webhook for unknown payment: %s", remote_id)
@@ -624,7 +630,9 @@ class PaymentService:
             "waiting_for_capture": 1,
             "authorized": 2,
             "succeeded": 3,
+            "paid": 3,
         }
+        previous_status = payment.status
         current_rank = rank.get(payment.status, -1)
 
         # A newer notification must never be rolled back by an older one.
@@ -643,7 +651,6 @@ class PaymentService:
                     raise ValidationException("Проект для оплаты не найден")
                 project.paid_rub = float(total)
                 await project_repo.update(project)
-                await self._credit_once(payment, money(payment.amount_rub), ledger=False)
 
             from app.services.referrals.service import ReferralService
 
@@ -670,7 +677,8 @@ class PaymentService:
             },
         )
         result_status = (
-            "already_processed" if payment.status == "paid" and not succeeded and current_rank >= 3
+            "already_processed"
+            if previous_status == "paid" and payment.status == "paid"
             else payment.status
         )
         return {"received": True, "payment_id": str(payment.id), "status": result_status}
@@ -694,9 +702,10 @@ class PaymentService:
             return False
         return True
 
-    async def _credit_once(self, payment: Payment, amount, *, ledger: bool = True) -> None:
+    async def _credit_once(self, payment: Payment, amount: Decimal) -> None:
         """Credit a top-up wallet at most once for a given payment."""
         from app.models.payment import LedgerTransaction
+        from app.services.payments.checkout import money
 
         existing = await self.db.scalar(
             select(LedgerTransaction).where(
@@ -706,20 +715,28 @@ class PaymentService:
         )
         if existing is not None:
             return
+        wallet = await self.db.scalar(
+            select(Wallet).where(Wallet.user_id == payment.user_id).with_for_update()
+        )
+        if wallet is None:
+            wallet = Wallet(user_id=payment.user_id, balance_rub=0, bonus_balance=0)
+            self.db.add(wallet)
+            await self.db.flush()
         if amount > 0:
-            await self.wallet_service.credit(payment.user_id, float(amount))
-        if ledger:
-            self.db.add(
-                LedgerTransaction(
-                    user_id=payment.user_id,
-                    wallet_id=(await self.wallet_repo.get_by_user_id(payment.user_id)).id,
-                    type="payment",
-                    amount_rub=float(amount),
-                    is_bonus=False,
-                    reason=f"Оплата {payment.id}",
-                    reference_id=payment.id,
-                )
+            wallet.balance_rub = float(money(wallet.balance_rub) + amount)
+            wallet.updated_at = datetime.now(UTC)
+        self.db.add(
+            LedgerTransaction(
+                user_id=payment.user_id,
+                wallet_id=wallet.id,
+                type="payment",
+                amount_rub=float(amount),
+                is_bonus=False,
+                reason=f"Оплата {payment.id}",
+                reference_id=payment.id,
             )
+        )
+        await self.db.flush()
 
     async def get_payment(self, payment_id: UUID, user_id: UUID | None = None) -> PaymentResponse:
         payment = await self.payment_repo.get_by_id(payment_id)
