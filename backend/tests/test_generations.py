@@ -267,3 +267,61 @@ async def test_force_regenerate_cancels_existing(db_session, test_user):
     assert second_response.id != first_response.id
     first_gen = await db_session.get(Generation, first_response.id)
     assert first_gen.status == "cancelled"
+
+
+@pytest.mark.asyncio
+async def test_paid_project_regeneration_limit_blocks_new_idempotency_keys(
+    db_session, test_user, monkeypatch
+):
+    from sqlalchemy import select
+
+    from app.core.config import settings
+    from app.services.generations.service import GenerationService
+
+    assert settings.MAX_REGENERATIONS == 3
+    monkeypatch.setattr(settings, "MAX_REGENERATIONS", 3)
+    project = Project(
+        owner_user_id=test_user.id,
+        title="Paid Project",
+        status="brief_completed",
+        price_rub=590.0,
+        paid_rub=590.0,
+    )
+    db_session.add(project)
+    await db_session.commit()
+    await db_session.refresh(project)
+
+    service = GenerationService(db_session)
+    for index in range(3):
+        response = await service.start_generation(
+            project.id,
+            test_user.id,
+            GenerationStartRequest(
+                force_regenerate=True,
+                variables={},
+                idempotency_key=f"regen-{index}",
+            ),
+        )
+        assert response.status == "queued"
+
+    with pytest.raises(ValidationException, match="limit"):
+        await service.start_generation(
+            project.id,
+            test_user.id,
+            GenerationStartRequest(
+                force_regenerate=True,
+                variables={},
+                idempotency_key="regen-bypass",
+            ),
+        )
+    count = len(
+        (
+            await db_session.execute(
+                select(Generation).where(
+                    Generation.project_id == project.id,
+                    Generation.type == "final",
+                )
+            )
+        ).scalars().all()
+    )
+    assert count == 3

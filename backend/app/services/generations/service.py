@@ -2,9 +2,10 @@ import hashlib
 import logging
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.exceptions import ConflictException, NotFoundException, ValidationException
 from app.models.generation import Generation, GenerationJob, GenerationStep
 from app.models.payment import Entitlement, Payment
@@ -71,6 +72,8 @@ class GenerationService:
             if job is not None and job.status == "queued" and previous.status == "queued":
                 self._dispatch(job.id)
             return await self.get_generation(previous.id, user_id)
+
+        await self._enforce_regeneration_limit(project_id, user_id, project)
 
         existing = await self.repo.get_latest_for_project(project_id, "final")
         if existing and existing.status in ("queued", "processing"):
@@ -150,6 +153,29 @@ class GenerationService:
         self._dispatch(job.id)
 
         return await self.get_generation(generation.id, user_id)
+
+    async def _enforce_regeneration_limit(
+        self, project_id: UUID, user_id: UUID, project: Project
+    ) -> None:
+        paid_payment = await self.db.scalar(
+            select(Payment.id).where(
+                Payment.project_id == project_id,
+                Payment.user_id == user_id,
+                Payment.status == "paid",
+            )
+        )
+        if not ((project.paid_rub or 0) > 0 or paid_payment is not None):
+            return
+        generations_count = await self.db.scalar(
+            select(func.count())
+            .select_from(Generation)
+            .where(
+                Generation.project_id == project_id,
+                Generation.type == "final",
+            )
+        )
+        if int(generations_count or 0) >= settings.MAX_REGENERATIONS:
+            raise ValidationException("Regeneration limit exceeded for this project")
 
     def _dispatch(self, job_id: UUID) -> None:
         try:

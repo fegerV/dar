@@ -99,6 +99,9 @@ class Settings(BaseSettings):
     LITE_HEIGHT: int = 1280
     LITE_FPS: int = 30
     STORAGE_SIGNED_URL_TTL_SECONDS: int = 3600
+    # Maximum number of final generations (including regenerations) per paid
+    # project. Counted by project, so a new idempotency_key cannot bypass it.
+    MAX_REGENERATIONS: int = 3
     # Never honoured in production. Explicit opt-in for local/test runs only.
     ALLOW_TEST_VIDEO_ADAPTER: bool = False
 
