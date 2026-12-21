@@ -1,9 +1,11 @@
+import ipaddress
 from uuid import UUID
 
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.exceptions import ForbiddenException, UnauthorizedException
 from app.core.security import decode_token_async
@@ -12,14 +14,49 @@ from app.repositories.users import UserRepository
 bearer_scheme = HTTPBearer()
 
 
+def _trusted_proxy_networks() -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    for chunk in settings.TRUSTED_PROXY_IPS.split(","):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        try:
+            networks.append(ipaddress.ip_network(chunk, strict=False))
+        except ValueError:
+            continue
+    return networks
+
+
+def _is_trusted_proxy(
+    addr: str, networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network]
+) -> bool:
+    try:
+        ip = ipaddress.ip_address(addr)
+    except ValueError:
+        return False
+    return any(ip in network for network in networks)
+
+
 def get_client_ip(request: Request) -> str | None:
-    """Resolve the caller IP, honouring the left-most X-Forwarded-For entry."""
+    """Resolve the caller IP, trusting X-Forwarded-For only from proxies.
+
+    The chain is walked from right to left, skipping configured trusted proxy
+    addresses; the first untrusted address is the real client.
+    """
+    peer = request.client.host if request.client else None
     forwarded_for = request.headers.get("X-Forwarded-For")
-    if forwarded_for:
-        first = forwarded_for.split(",")[0].strip()
-        if first:
-            return first
-    return request.client.host if request.client else None
+    if not forwarded_for or not peer:
+        return peer
+    networks = _trusted_proxy_networks()
+    if not networks or not _is_trusted_proxy(peer, networks):
+        return peer
+    chain = [part.strip() for part in forwarded_for.split(",") if part.strip()]
+    chain.append(peer)
+    for addr in reversed(chain):
+        if _is_trusted_proxy(addr, networks):
+            continue
+        return addr
+    return chain[0] if chain else peer
 
 
 async def get_current_user_id(

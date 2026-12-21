@@ -1,12 +1,10 @@
-import ipaddress
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import settings
 from app.core.database import get_db
-from app.core.dependencies import get_current_user
+from app.core.dependencies import get_client_ip, get_current_user
 from app.schemas.payment import (
     EntitlementResponse,
     PaymentCreate,
@@ -56,31 +54,6 @@ async def get_payment(
     return await service.get_payment(payment_id, current_user.id)
 
 
-def _trusted_client_ip(request: Request) -> str | None:
-    """Only honour X-Forwarded-For when the peer is a configured proxy."""
-    peer = request.client.host if request.client else None
-    forwarded = request.headers.get("X-Forwarded-For")
-    if not forwarded or not peer:
-        return peer
-    networks = []
-    for chunk in settings.TRUSTED_PROXY_IPS.split(","):
-        chunk = chunk.strip()
-        if not chunk:
-            continue
-        try:
-            networks.append(ipaddress.ip_network(chunk, strict=False))
-        except ValueError:
-            continue
-    if not networks:
-        return peer
-    try:
-        if not any(ipaddress.ip_address(peer) in net for net in networks):
-            return peer
-    except ValueError:
-        return peer
-    return forwarded.split(",")[0].strip() or peer
-
-
 @router.post("/webhook/yookassa", response_model=PaymentWebhookResponse)
 async def yookassa_webhook(request: Request, db: AsyncSession = Depends(get_db)):
     raw_body = await request.body()
@@ -89,7 +62,7 @@ async def yookassa_webhook(request: Request, db: AsyncSession = Depends(get_db))
 
     service = PaymentService(db)
     result = await service.handle_webhook(
-        raw_body, body, signature, _trusted_client_ip(request)
+        raw_body, body, signature, get_client_ip(request)
     )
     return PaymentWebhookResponse(**result)
 
