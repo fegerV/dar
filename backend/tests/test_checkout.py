@@ -621,8 +621,6 @@ async def test_pending_without_external_id_retries_provider_with_same_key(
 async def test_concurrent_checkout_integrity_error_returns_winner(
     db_session, test_user, monkeypatch
 ):
-    from sqlalchemy.exc import IntegrityError
-
     project = await _project(db_session, test_user, price=590.0)
     wallet = await _wallet(db_session, test_user, bonus=100.0)
     body = PaymentCreate(method="bank_card", idempotency_key="race-key")
