@@ -13,6 +13,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from uuid import UUID, uuid4
 
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ConflictException, NotFoundException, ValidationException
@@ -152,51 +153,78 @@ class CheckoutService:
             provider_payload={},
             idempotency_key=payment_key,
         )
-        self.db.add(payment)
-        await self.db.flush()
+        try:
+            self.db.add(payment)
+            await self.db.flush()
 
-        if bonus > 0:
-            updated = await self.db.execute(
-                update(Wallet)
-                .where(Wallet.user_id == user_id, Wallet.bonus_balance >= float(bonus))
-                .values(bonus_balance=Wallet.bonus_balance - float(bonus))
-                .execution_options(synchronize_session=False)
-                .returning(Wallet.id)
-            )
-            if updated.scalar_one_or_none() is None:
-                raise ValidationException("Недостаточно бонусных средств на кошельке")
-            # The bulk UPDATE does not synchronize the identity map; without a
-            # refresh the stale balance would be credited back on refund.
-            await self.db.refresh(wallet)
-            self.db.add(
-                LedgerTransaction(
-                    user_id=user_id,
-                    wallet_id=wallet.id,
-                    type="bonus_spent",
-                    amount_rub=float(bonus),
-                    is_bonus=True,
-                    reason=f"Частичная оплата проекта {project_id}",
-                    reference_id=payment.id,
+            if bonus > 0:
+                updated = await self.db.execute(
+                    update(Wallet)
+                    .where(Wallet.user_id == user_id, Wallet.bonus_balance >= float(bonus))
+                    .values(bonus_balance=Wallet.bonus_balance - float(bonus))
+                    .execution_options(synchronize_session=False)
+                    .returning(Wallet.id)
                 )
-            )
+                if updated.scalar_one_or_none() is None:
+                    raise ValidationException("Недостаточно бонусных средств на кошельке")
+                # The bulk UPDATE does not synchronize the identity map; without a
+                # refresh the stale balance would be credited back on refund.
+                await self.db.refresh(wallet)
+                self.db.add(
+                    LedgerTransaction(
+                        user_id=user_id,
+                        wallet_id=wallet.id,
+                        type="bonus_spent",
+                        amount_rub=float(bonus),
+                        is_bonus=True,
+                        reason=f"Частичная оплата проекта {project_id}",
+                        reference_id=payment.id,
+                    )
+                )
 
-        response = self._response(payment)
+            if remaining <= 0:
+                # Full bonus payment: no call to YooKassa at all.
+                payment.status = "paid"
+                payment.paid_at = datetime.now(UTC)
+                project.paid_rub = float(price)
+                await self.project_repo.update(project)
+                await self.db.commit()
+                logger.info("Checkout %s paid entirely with bonuses", payment.id)
+                return self._response(payment)
 
-        if remaining <= 0:
-            # Full bonus payment: no call to YooKassa at all.
-            payment.status = "paid"
-            payment.paid_at = datetime.now(UTC)
-            project.paid_rub = float(price)
-            await self.project_repo.update(project)
             await self.db.commit()
-            response = self._response(payment)
-            logger.info("Checkout %s paid entirely with bonuses", payment.id)
-            return response
-
-        await self.db.commit()
+        except IntegrityError:
+            # Two concurrent first attempts with the same client key: the
+            # loser must resume the winner, not return a 500.
+            winner = await self._resolve_checkout_conflict(
+                user_id, project_id, payment_key
+            )
+            if winner is not None:
+                return winner
+            raise
 
         # Stable provider key: a timeout retry resumes the same YooKassa payment.
         return await self._submit_to_provider(payment, project_id)
+
+    async def _resolve_checkout_conflict(
+        self, user_id: UUID, project_id: UUID, key: str
+    ) -> PaymentResponse | None:
+        """Return the payment inserted by a concurrent request with the same key."""
+        await self.db.rollback()
+        winner = await self.db.scalar(
+            select(Payment)
+            .where(
+                Payment.user_id == user_id,
+                Payment.project_id == project_id,
+                Payment.idempotency_key == key,
+            )
+            .order_by(Payment.created_at.desc())
+        )
+        if winner is None:
+            return None
+        if winner.status == "pending" and not winner.external_payment_id:
+            return await self._submit_to_provider(winner, project_id)
+        return self._response(winner)
 
     async def _submit_to_provider(
         self, payment: Payment, project_id: UUID

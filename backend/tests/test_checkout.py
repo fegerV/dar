@@ -615,3 +615,53 @@ async def test_pending_without_external_id_retries_provider_with_same_key(
     assert len(rows) == 1
     await db_session.refresh(wallet)
     assert float(wallet.bonus_balance) == 0.0
+
+
+@pytest.mark.asyncio
+async def test_concurrent_checkout_integrity_error_returns_winner(
+    db_session, test_user, monkeypatch
+):
+    from sqlalchemy.exc import IntegrityError
+
+    project = await _project(db_session, test_user, price=590.0)
+    wallet = await _wallet(db_session, test_user, bonus=100.0)
+    body = PaymentCreate(method="bank_card", idempotency_key="race-key")
+
+    service = CheckoutService(db_session)
+    service.yookassa.create_payment = AsyncMock(
+        return_value={
+            "id": "ext-winner",
+            "status": "pending",
+            "confirmation": {"confirmation_url": "https://yookassa.test/win"},
+        }
+    )
+    winner_response = await service.checkout(test_user.id, project.id, body)
+    await db_session.refresh(wallet)
+    assert float(wallet.bonus_balance) == 0.0
+
+    original_attempt_no = CheckoutService._attempt_no
+    first_lookup = True
+
+    def hide_on_first_lookup(payment, base_key):
+        nonlocal first_lookup
+        if first_lookup:
+            first_lookup = False
+            return 0
+        return original_attempt_no(payment, base_key)
+
+    monkeypatch.setattr(CheckoutService, "_attempt_no", staticmethod(hide_on_first_lookup))
+
+    # Before the fix this raises IntegrityError instead of returning the
+    # competing payment (a 500 to the second concurrent client).
+    response = await service.checkout(test_user.id, project.id, body)
+    assert response.id == winner_response.id
+    assert response.confirmation_url == "https://yookassa.test/win"
+    service.yookassa.create_payment.assert_awaited_once()
+    await db_session.refresh(wallet)
+    assert float(wallet.bonus_balance) == 0.0
+    rows = (
+        await db_session.execute(
+            select(Payment).where(Payment.project_id == winner_response.project_id)
+        )
+    ).scalars().all()
+    assert len(rows) == 1
