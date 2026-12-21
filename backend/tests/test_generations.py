@@ -410,3 +410,38 @@ async def test_regeneration_limit_locks_project_row(db_session, test_user, monke
         )
         for statement in statements
     )
+
+
+@pytest.mark.asyncio
+async def test_entitlement_does_not_mark_project_as_paid(db_session, test_user):
+    from app.services.generations.service import GenerationService
+
+    project = Project(
+        owner_user_id=test_user.id,
+        title="Entitlement Project",
+        status="brief_completed",
+        price_rub=590.0,
+        paid_rub=0.0,
+    )
+    db_session.add(project)
+    await db_session.commit()
+    await db_session.refresh(project)
+    _grant_welcome_entitlement(db_session, test_user.id)
+    await db_session.commit()
+
+    service = GenerationService(db_session)
+    first = await service.start_generation(
+        project.id,
+        test_user.id,
+        GenerationStartRequest(force_regenerate=True, variables={}),
+    )
+    assert first.status == "queued"
+    await db_session.refresh(project)
+    assert float(project.paid_rub) == 0.0
+
+    with pytest.raises(ValidationException, match="Payment required"):
+        await service.start_generation(
+            project.id,
+            test_user.id,
+            GenerationStartRequest(force_regenerate=True, variables={}),
+        )

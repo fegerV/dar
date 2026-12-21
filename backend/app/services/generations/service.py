@@ -237,8 +237,9 @@ class GenerationService:
         success = await EntitlementRepository(self.db).consume(entitlement.id, user_id, 1)
         if not success:
             raise ValidationException("Entitlement already consumed")
+        # An entitlement is a free right, not a payment. Leaving paid_rub
+        # untouched keeps "paid project" detection tied to real money.
         previous_paid = float(project.paid_rub or 0)
-        project.paid_rub = float(project.price_rub or 0)
         return {
             "entitlement_id": str(entitlement.id),
             "previous_paid_rub": previous_paid,
