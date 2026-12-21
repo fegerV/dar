@@ -678,7 +678,8 @@ class PaymentService:
         if str(remote.get("id")) != str(payment.external_payment_id or remote_id):
             return False
         amount_data = remote.get("amount") or {}
-        expected = money(payment.amount_rub) + money(payment.bonus_amount_rub)
+        # YooKassa is charged only the non-bonus part of the checkout.
+        expected = money(payment.amount_rub)
         if money(amount_data.get("value")) != expected:
             return False
         if str(amount_data.get("currency") or "RUB").upper() != (payment.currency or "RUB"):

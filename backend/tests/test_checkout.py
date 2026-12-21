@@ -105,7 +105,7 @@ async def test_completed_payment_marks_project_paid(db_session, test_user):
         return_value={
             "id": "ext-3",
             "status": "succeeded",
-            "amount": {"value": "490.00", "currency": "RUB"},
+            "amount": {"value": "0.00", "currency": "RUB"},
         }
     )
     result = await service.handle_webhook(
@@ -181,7 +181,7 @@ async def test_cancel_refunds_bonus_once(db_session, test_user):
         return_value={
             "id": "ext-5",
             "status": "canceled",
-            "amount": {"value": "590.00", "currency": "RUB"},
+            "amount": {"value": "490.00", "currency": "RUB"},
         }
     )
     for _ in range(2):
@@ -240,3 +240,48 @@ async def test_webhook_amount_mismatch_is_rejected(db_session, test_user):
         )
     await db_session.refresh(payment)
     assert payment.status == "pending"
+
+
+@pytest.mark.asyncio
+async def test_partial_bonus_webhook_verifies_amount_rub(db_session, test_user):
+    """YooKassa is charged only amount_rub; bonus part must not be added."""
+    project = await _project(db_session, test_user, price=590.0)
+    await _wallet(db_session, test_user, bonus=100.0)
+    checkout = CheckoutService(db_session)
+    checkout.yookassa.create_payment = AsyncMock(
+        return_value={
+            "id": "ext-partial",
+            "status": "pending",
+            "confirmation": {"confirmation_url": "https://yookassa.test/pay"},
+        }
+    )
+    response = await checkout.checkout(
+        test_user.id,
+        project.id,
+        PaymentCreate(method="bank_card", idempotency_key="checkout-partial"),
+    )
+    assert response.amount_rub == 490.0
+    assert response.bonus_amount_rub == 100.0
+
+    service = PaymentService(db_session)
+    service.yookassa.get_payment = AsyncMock(
+        return_value={
+            "id": "ext-partial",
+            "status": "succeeded",
+            "amount": {"value": "490.00", "currency": "RUB"},
+        }
+    )
+    result = await service.handle_webhook(
+        b"{}",
+        {
+            "event": "payment.succeeded",
+            "metadata": {"payment_id": str(response.id)},
+            "object": {"id": "ext-partial", "status": "succeeded"},
+        },
+        client_ip="185.71.76.10",
+    )
+    payment = await db_session.get(Payment, response.id)
+    await db_session.refresh(project)
+    assert result["status"] == "paid"
+    assert payment.status == "paid"
+    assert float(project.paid_rub) == 590.0
