@@ -66,7 +66,7 @@ class GenerationViewModelTest {
 
     @Test
     fun `startGeneration should move to PROCESSING while polling`() = runTest(scheduler) {
-        viewModel.startGeneration()
+        viewModel.startGeneration("project-1")
         runCurrent()
 
         assertEquals(GenerationStatus.PROCESSING, viewModel.uiState.value.status)
@@ -76,7 +76,7 @@ class GenerationViewModelTest {
     fun `startGeneration failure should set FAILED status`() = runTest(scheduler) {
         api.createResponse = { Response.error(500, "boom".toResponseBody(null)) }
 
-        viewModel.startGeneration()
+        viewModel.startGeneration("project-1")
         advanceUntilIdle()
 
         assertEquals(GenerationStatus.FAILED, viewModel.uiState.value.status)
@@ -87,7 +87,7 @@ class GenerationViewModelTest {
     fun `completed generation should set COMPLETED with output url`() = runTest(scheduler) {
         api.pollResponse = { Response.success(dto("completed", outputUrl = "https://video.url")) }
 
-        viewModel.startGeneration()
+        viewModel.startGeneration("project-1")
         advanceUntilIdle()
 
         assertEquals(GenerationStatus.COMPLETED, viewModel.uiState.value.status)
@@ -99,7 +99,7 @@ class GenerationViewModelTest {
     fun `failed generation should surface the server error`() = runTest(scheduler) {
         api.pollResponse = { Response.success(dto("failed", errorMessage = "boom")) }
 
-        viewModel.startGeneration()
+        viewModel.startGeneration("project-1")
         advanceUntilIdle()
 
         assertEquals(GenerationStatus.FAILED, viewModel.uiState.value.status)
@@ -108,7 +108,7 @@ class GenerationViewModelTest {
 
     @Test
     fun `cancelGeneration should set CANCELLED status`() = runTest(scheduler) {
-        viewModel.startGeneration()
+        viewModel.startGeneration("project-1")
         runCurrent()
         viewModel.cancelGeneration()
 
@@ -117,7 +117,7 @@ class GenerationViewModelTest {
 
     @Test
     fun `reset should return to IDLE state`() = runTest(scheduler) {
-        viewModel.startGeneration()
+        viewModel.startGeneration("project-1")
         runCurrent()
         viewModel.reset()
 
@@ -128,7 +128,7 @@ class GenerationViewModelTest {
 
     @Test
     fun `progress should increase while processing`() = runTest(scheduler) {
-        viewModel.startGeneration()
+        viewModel.startGeneration("project-1")
         advanceTimeBy(10_000)
 
         assertEquals(GenerationStatus.PROCESSING, viewModel.uiState.value.status)

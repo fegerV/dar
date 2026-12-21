@@ -8,6 +8,7 @@ Create Date: 2026-08-18
 from collections.abc import Sequence
 
 import sqlalchemy as sa
+
 from alembic import op
 
 revision: str = "018_add_is_admin_to_users"

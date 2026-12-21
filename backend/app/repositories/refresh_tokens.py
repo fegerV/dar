@@ -1,8 +1,10 @@
 import hashlib
 from datetime import UTC, datetime, timedelta
+from typing import Any, cast
 from uuid import UUID
 
 from sqlalchemy import delete, select
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -68,15 +70,21 @@ class RefreshTokenRepository:
         return True
 
     async def revoke_all_for_user(self, user_id: UUID) -> int:
-        result = await self.db.execute(
-            delete(RefreshToken).where(RefreshToken.user_id == user_id)
+        result = cast(
+            CursorResult[Any],
+            await self.db.execute(
+                delete(RefreshToken).where(RefreshToken.user_id == user_id)
+            ),
         )
         await self.db.flush()
         return int(result.rowcount or 0)
 
     async def cleanup_expired(self) -> int:
-        result = await self.db.execute(
-            delete(RefreshToken).where(RefreshToken.expires_at < datetime.now(UTC))
+        result = cast(
+            CursorResult[Any],
+            await self.db.execute(
+                delete(RefreshToken).where(RefreshToken.expires_at < datetime.now(UTC))
+            ),
         )
         await self.db.flush()
         return int(result.rowcount or 0)

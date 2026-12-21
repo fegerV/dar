@@ -1,10 +1,12 @@
 package com.daragent.payment
 
-import com.daragent.core.network.PaymentApi
-import com.daragent.core.network.model.CreatePaymentRequest
-import com.daragent.core.network.model.PaymentDto
-import com.daragent.core.network.model.PaymentResponse
-import com.daragent.data.payment.PaymentRepository
+import com.daragent.data.network.api.PaymentsApi
+import com.daragent.data.network.dto.ConsumeEntitlementRequest
+import com.daragent.data.network.dto.EntitlementResponse
+import com.daragent.data.network.dto.PaymentCreateRequest
+import com.daragent.data.network.dto.PaymentResponse
+import com.daragent.data.network.dto.WalletResponse
+import com.daragent.data.repository.PaymentRepositoryImpl
 import kotlinx.coroutines.test.runTest
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
@@ -14,27 +16,24 @@ import org.junit.Test
 import retrofit2.Response
 
 /**
- * Uses the real [PaymentRepository] over a fake [PaymentApi] instead of a Mockito mock.
- *
- * Mockito cannot reliably stub Kotlin suspend functions: `when(mock.suspendFun(any()))`
- * fails with InvalidUseOfMatchersException / "any(...) must not be null", because the
- * recorded invocation carries a hidden Continuation parameter and the argument matchers
- * get out of step. Stubbing a plain fake removes that failure mode entirely.
+ * Exercises the real [PaymentRepositoryImpl] against a fake [PaymentsApi].
+ * A plain fake avoids the known problem of stubbing Kotlin suspend functions
+ * with Mockito argument matchers.
  */
 class PaymentRepositoryTest {
 
-    private lateinit var api: FakePaymentApi
-    private lateinit var paymentRepository: PaymentRepository
+    private lateinit var api: FakePaymentsApi
+    private lateinit var repository: PaymentRepositoryImpl
 
     @Before
     fun setup() {
-        api = FakePaymentApi()
-        paymentRepository = PaymentRepository(api)
+        api = FakePaymentsApi()
+        repository = PaymentRepositoryImpl(api)
     }
 
     @Test
-    fun `createPayment should return success when API call succeeds`() = runTest {
-        val result = paymentRepository.createPayment(499.0, "RUB")
+    fun `createPayment returns success when API call succeeds`() = runTest {
+        val result = repository.createPayment("project-1", "yookassa")
 
         assertTrue(result.isSuccess)
         assertEquals("pay_123", result.getOrNull()?.id)
@@ -42,24 +41,19 @@ class PaymentRepositoryTest {
     }
 
     @Test
-    fun `createPayment should return failure when API call fails`() = runTest {
+    fun `createPayment returns failure when API call fails`() = runTest {
         api.createResponse = Response.error(500, "Error".toResponseBody(null))
 
-        val result = paymentRepository.createPayment(499.0, "RUB")
+        val result = repository.createPayment("project-1", "yookassa")
 
         assertTrue(result.isFailure)
     }
 
     @Test
-    fun `getPayment should return payment when API call succeeds`() = runTest {
-        api.payment = PaymentDto(
-            id = "pay_123",
-            amount = 499.0,
-            status = "succeeded",
-            createdAt = "2026-08-26T00:00:00Z",
-        )
+    fun `getPaymentStatus returns payment when API call succeeds`() = runTest {
+        api.payment = paymentResponse(status = "succeeded")
 
-        val result = paymentRepository.getPayment("pay_123")
+        val result = repository.getPaymentStatus("pay_123")
 
         assertTrue(result.isSuccess)
         assertEquals("pay_123", result.getOrNull()?.id)
@@ -67,41 +61,70 @@ class PaymentRepositoryTest {
     }
 
     @Test
-    fun `getPayments should return list when API call succeeds`() = runTest {
-        api.payments = listOf(
-            PaymentDto(
-                id = "pay_123",
-                amount = 499.0,
-                status = "succeeded",
-                createdAt = "2026-08-26T00:00:00Z",
-            )
+    fun `wallet returns balance from backend`() = runTest {
+        api.wallet = WalletResponse(
+            user_id = "user-1",
+            balance_rub = 100.0,
+            bonus_balance = 50.0,
+            updated_at = "2026-12-03T00:00:00Z",
         )
 
-        val result = paymentRepository.getPayments()
+        val result = repository.wallet()
 
         assertTrue(result.isSuccess)
-        assertEquals(1, result.getOrNull()?.size)
+        assertEquals(100.0, result.getOrNull()?.balanceRub)
+        assertEquals(50.0, result.getOrNull()?.bonusBalance)
     }
+
+    private fun paymentResponse(status: String) = PaymentResponse(
+        id = "pay_123",
+        project_id = "project-1",
+        status = status,
+        method = "yookassa",
+        amount_rub = 499.0,
+        bonus_amount_rub = 0.0,
+        discount_rub = 0.0,
+        confirmation_url = "https://yookassa.ru/pay/123",
+        created_at = "2026-12-03T00:00:00Z",
+    )
 }
 
-private class FakePaymentApi : PaymentApi {
+private class FakePaymentsApi : PaymentsApi {
     var createResponse: Response<PaymentResponse> =
         Response.success(
             PaymentResponse(
-                paymentId = "pay_123",
-                confirmationUrl = "https://yookassa.ru/pay/123",
+                id = "pay_123",
+                project_id = "project-1",
+                status = "pending",
+                method = "yookassa",
+                amount_rub = 499.0,
+                bonus_amount_rub = 0.0,
+                discount_rub = 0.0,
+                confirmation_url = "https://yookassa.ru/pay/123",
+                created_at = "2026-12-03T00:00:00Z",
             )
         )
+    var payment: PaymentResponse? = null
+    var wallet: WalletResponse? = null
 
-    var payments: List<PaymentDto> = emptyList()
-    var payment: PaymentDto? = null
+    override suspend fun create(
+        projectId: String,
+        request: PaymentCreateRequest,
+    ): Response<PaymentResponse> = createResponse
 
-    override suspend fun createPayment(request: CreatePaymentRequest): Response<PaymentResponse> =
-        createResponse
-
-    override suspend fun getPayments(): Response<List<PaymentDto>> = Response.success(payments)
-
-    override suspend fun getPayment(id: String): Response<PaymentDto> =
+    override suspend fun get(paymentId: String): Response<PaymentResponse> =
         payment?.let { Response.success(it) }
             ?: Response.error(404, "not found".toResponseBody(null))
+
+    override suspend fun wallet(): Response<WalletResponse> =
+        wallet?.let { Response.success(it) }
+            ?: Response.error(404, "not found".toResponseBody(null))
+
+    override suspend fun entitlements(): Response<List<EntitlementResponse>> =
+        Response.success(emptyList())
+
+    override suspend fun consumeEntitlement(
+        entitlementId: String,
+        request: ConsumeEntitlementRequest,
+    ): Response<EntitlementResponse> = Response.error(404, "not found".toResponseBody(null))
 }

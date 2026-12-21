@@ -1,10 +1,10 @@
 import asyncio
 from logging.config import fileConfig
 
-from alembic import context
 from sqlalchemy import pool
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
+from alembic import context
 from app.core.config import settings
 from app.models.ab_test import ABTest, ABTestResult, ABTestVariant  # noqa: F401
 from app.models.admin import (  # noqa: F401

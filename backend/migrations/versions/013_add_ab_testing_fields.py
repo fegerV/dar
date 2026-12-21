@@ -8,6 +8,7 @@ Create Date: 2026-08-17
 from collections.abc import Sequence
 
 import sqlalchemy as sa
+
 from alembic import op
 
 revision: str = "013_add_ab_testing_fields"

@@ -10,8 +10,9 @@ This is a manual replacement that only creates the missing tables.
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
+
+from alembic import op
 
 revision: str = "035_two_factor_and_idempotency"
 down_revision: str | None = "034_admin_template_fixes"

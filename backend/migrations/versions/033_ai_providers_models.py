@@ -8,9 +8,10 @@ Create Date: 2026-08-26
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from alembic import op
 from sqlalchemy import Text
 from sqlalchemy.dialects.postgresql import JSONB
+
+from alembic import op
 
 revision: str = "033_ai_providers_models"
 down_revision: str | None = "032_template_catalog_fields"

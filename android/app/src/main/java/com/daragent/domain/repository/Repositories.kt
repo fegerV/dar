@@ -4,6 +4,9 @@ import com.daragent.domain.model.AuthTokens
 import com.daragent.domain.model.Generation
 import com.daragent.domain.model.Payment
 import com.daragent.domain.model.Person
+import com.daragent.domain.model.Referral
+import com.daragent.domain.model.ReferralCode
+import com.daragent.domain.model.ReferralStats
 import com.daragent.domain.model.Template
 import com.daragent.domain.model.UserProfile
 
@@ -36,6 +39,12 @@ interface GenerationRepository {
     suspend fun createGeneration(projectId: String, templateVersionId: String? = null): Result<Generation>
     suspend fun getGeneration(generationId: String): Result<Generation>
     suspend fun listGenerations(): Result<List<Generation>>
+}
+
+interface ReferralRepository {
+    suspend fun getMyCode(): Result<ReferralCode>
+    suspend fun applyCode(code: String): Result<Referral>
+    suspend fun getStats(): Result<ReferralStats>
 }
 
 data class ChatMessage(

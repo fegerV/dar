@@ -8,8 +8,9 @@ Create Date: 2026-08-19
 from collections.abc import Sequence
 
 import sqlalchemy as sa
-from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
+
+from alembic import op
 
 revision: str = "022_add_relationship_context"
 down_revision: str | None = "021_add_promo_codes"

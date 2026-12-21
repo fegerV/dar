@@ -8,7 +8,6 @@ import com.daragent.data.network.api.ApiModule
 import com.daragent.data.network.api.PaymentsApi
 import com.daragent.data.auth.AuthRepository
 import com.daragent.data.generation.GenerationRepository
-import com.daragent.data.payment.PaymentRepository
 import com.daragent.data.people.PeopleRepository
 import com.daragent.data.repository.ChatRepositoryImpl
 import com.daragent.data.repository.GenerationRepositoryImpl
