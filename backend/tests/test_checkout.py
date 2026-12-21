@@ -285,3 +285,98 @@ async def test_partial_bonus_webhook_verifies_amount_rub(db_session, test_user):
     assert result["status"] == "paid"
     assert payment.status == "paid"
     assert float(project.paid_rub) == 590.0
+
+
+@pytest.mark.asyncio
+async def test_failed_checkout_retry_creates_new_payment_and_redebits_bonus(
+    db_session, test_user
+):
+    project = await _project(db_session, test_user, price=590.0)
+    wallet = await _wallet(db_session, test_user, bonus=100.0)
+    checkout = CheckoutService(db_session)
+    checkout.yookassa.create_payment = AsyncMock(
+        side_effect=[
+            {
+                "id": "ext-r1",
+                "status": "pending",
+                "confirmation": {"confirmation_url": "https://yookassa.test/1"},
+            },
+            {
+                "id": "ext-r2",
+                "status": "pending",
+                "confirmation": {"confirmation_url": "https://yookassa.test/2"},
+            },
+        ]
+    )
+    body = PaymentCreate(method="bank_card", idempotency_key="retry-key")
+    first = await checkout.checkout(test_user.id, project.id, body)
+    await db_session.refresh(wallet)
+    assert float(wallet.bonus_balance) == 0.0
+
+    payments = PaymentService(db_session)
+    payments.yookassa.get_payment = AsyncMock(
+        side_effect=lambda remote_id: {
+            "id": remote_id,
+            "status": "canceled",
+            "amount": {"value": "490.00", "currency": "RUB"},
+        }
+    )
+    await payments.handle_webhook(
+        b"{}",
+        {
+            "event": "payment.canceled",
+            "metadata": {"payment_id": str(first.id)},
+            "object": {"id": "ext-r1", "status": "canceled"},
+        },
+        client_ip="185.71.76.10",
+    )
+    await db_session.refresh(wallet)
+    assert float(wallet.bonus_balance) == 100.0
+    first_row = await db_session.get(Payment, first.id)
+    assert first_row.status == "failed"
+
+    second = await checkout.checkout(test_user.id, project.id, body)
+    assert second.id != first.id
+    assert second.status == "pending"
+    assert second.amount_rub == 490.0
+    assert second.bonus_amount_rub == 100.0
+    second_row = await db_session.get(Payment, second.id)
+    assert second_row.idempotency_key != first_row.idempotency_key
+    await db_session.refresh(wallet)
+    assert float(wallet.bonus_balance) == 0.0
+    assert checkout.yookassa.create_payment.await_count == 2
+    second_call = checkout.yookassa.create_payment.await_args_list[1]
+    assert second_call.kwargs["idempotency_key"] == str(second.id)
+    assert second_call.kwargs["amount"] == 490.0
+
+    third = await checkout.checkout(test_user.id, project.id, body)
+    assert third.id == second.id
+    rows = (
+        await db_session.execute(select(Payment).where(Payment.project_id == project.id))
+    ).scalars().all()
+    assert len(rows) == 2
+    assert checkout.yookassa.create_payment.await_count == 2
+    await db_session.refresh(wallet)
+    assert float(wallet.bonus_balance) == 0.0
+
+    for _ in range(2):
+        await payments.handle_webhook(
+            b"{}",
+            {
+                "event": "payment.canceled",
+                "metadata": {"payment_id": str(second.id)},
+                "object": {"id": "ext-r2", "status": "canceled"},
+            },
+            client_ip="185.71.76.10",
+        )
+    await db_session.refresh(wallet)
+    assert float(wallet.bonus_balance) == 100.0
+    refunds = (
+        await db_session.execute(
+            select(LedgerTransaction).where(
+                LedgerTransaction.type == "bonus_refund",
+                LedgerTransaction.reference_id == second.id,
+            )
+        )
+    ).scalars().all()
+    assert len(refunds) == 1

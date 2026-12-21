@@ -44,6 +44,21 @@ class CheckoutService:
         return body.idempotency_key or f"checkout:{user_id}:{project_id}"
 
     @staticmethod
+    def _attempt_no(payment: Payment, base_key: str) -> int:
+        """Return the attempt number for a client key, or 0 for foreign keys."""
+        key = payment.idempotency_key or ""
+        if key == base_key:
+            return 1
+        prefix = f"{base_key}:attempt:"
+        if not key.startswith(prefix):
+            return 0
+        try:
+            attempt = int(key[len(prefix):])
+        except ValueError:
+            return 0
+        return attempt if attempt > 0 else 0
+
+    @staticmethod
     def _response(payment: Payment) -> PaymentResponse:
         response = PaymentResponse.model_validate(payment)
         confirmation = (payment.provider_payload or {}).get("confirmation") or {}
@@ -63,12 +78,23 @@ class CheckoutService:
             body = body.model_copy(update={"idempotency_key": idempotency_key})
         key = self._key(user_id, project_id, body)
 
-        existing = await self.db.scalar(
-            select(Payment).where(
-                Payment.user_id == user_id,
-                Payment.project_id == project_id,
-                Payment.idempotency_key == key,
+        payments_for_project = (
+            await self.db.execute(
+                select(Payment).where(
+                    Payment.user_id == user_id,
+                    Payment.project_id == project_id,
+                )
             )
+        ).scalars().all()
+        matching = [
+            payment
+            for payment in payments_for_project
+            if self._attempt_no(payment, key) > 0
+        ]
+        existing = (
+            max(matching, key=lambda payment: self._attempt_no(payment, key))
+            if matching
+            else None
         )
         if existing is not None and existing.status in ("pending", "paid", "authorized"):
             return self._response(existing)
@@ -103,33 +129,27 @@ class CheckoutService:
         bonus = min(money(wallet.bonus_balance), price)
         remaining = price - bonus
 
-        reused_bonus_debit = existing is not None and existing.status == "failed"
-        if reused_bonus_debit:
-            # A previous provider attempt failed. Its bonus debit was already
-            # applied; reuse the row instead of debiting again.
-            assert existing is not None
-            payment: Payment = existing
-            payment.status = "pending"
-            payment.amount_rub = float(remaining)
-            payment.bonus_amount_rub = float(bonus)
-        else:
-            payment = Payment(
-                user_id=user_id,
-                project_id=project_id,
-                provider_id=uuid4(),
-                status="pending",
-                method=body.method,
-                currency="RUB",
-                amount_rub=float(remaining),
-                bonus_amount_rub=float(bonus),
-                discount_rub=0,
-                provider_payload={},
-                idempotency_key=key,
-            )
-            self.db.add(payment)
-            await self.db.flush()
+        attempt_no = (
+            self._attempt_no(existing, key) + 1 if existing is not None else 1
+        )
+        payment_key = key if attempt_no == 1 else f"{key}:attempt:{attempt_no}"
+        payment = Payment(
+            user_id=user_id,
+            project_id=project_id,
+            provider_id=uuid4(),
+            status="pending",
+            method=body.method,
+            currency="RUB",
+            amount_rub=float(remaining),
+            bonus_amount_rub=float(bonus),
+            discount_rub=0,
+            provider_payload={},
+            idempotency_key=payment_key,
+        )
+        self.db.add(payment)
+        await self.db.flush()
 
-        if bonus > 0 and not reused_bonus_debit:
+        if bonus > 0:
             updated = await self.db.execute(
                 update(Wallet)
                 .where(Wallet.user_id == user_id, Wallet.bonus_balance >= float(bonus))
