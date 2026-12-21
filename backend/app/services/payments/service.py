@@ -606,7 +606,18 @@ class PaymentService:
             if not remote_id or not await self._verify_with_provider(payment, remote_id):
                 logger.warning("YooKassa webhook mismatch for payment %s", payment.id)
                 raise ValidationException("Webhook does not match the provider payment")
-            status = await self._provider_status(remote_id) or status
+            # With API verification the provider state is authoritative; the
+            # event type from the request body must not drive transitions.
+            status = await self._provider_status(remote_id) or ""
+            succeeded = status == "succeeded"
+            canceled = status in ("canceled", "refunded")
+            authorized = status == "waiting_for_capture"
+        else:
+            succeeded = event == "payment.succeeded" or status == "succeeded"
+            canceled = event == "payment.canceled" or status in ("canceled", "refunded")
+            authorized = (
+                event == "payment.waiting_for_capture" or status == "waiting_for_capture"
+            )
 
         rank = {
             "pending": 0,
@@ -615,9 +626,6 @@ class PaymentService:
             "succeeded": 3,
         }
         current_rank = rank.get(payment.status, -1)
-        succeeded = event == "payment.succeeded" or status == "succeeded"
-        canceled = event == "payment.canceled" or status in ("canceled", "refunded")
-        authorized = event == "payment.waiting_for_capture" or status == "waiting_for_capture"
 
         # A newer notification must never be rolled back by an older one.
         if succeeded and current_rank < 3:

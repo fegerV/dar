@@ -380,3 +380,44 @@ async def test_failed_checkout_retry_creates_new_payment_and_redebits_bonus(
         )
     ).scalars().all()
     assert len(refunds) == 1
+
+
+@pytest.mark.asyncio
+async def test_webhook_uses_provider_status_not_body_event(db_session, test_user):
+    project = await _project(db_session, test_user)
+    await _wallet(db_session, test_user)
+    payment = Payment(
+        user_id=test_user.id,
+        project_id=project.id,
+        provider_id=uuid4(),
+        status="pending",
+        method="bank_card",
+        currency="RUB",
+        amount_rub=590.0,
+        bonus_amount_rub=0,
+        discount_rub=0,
+        external_payment_id="ext-event-only",
+        provider_payload={},
+    )
+    db_session.add(payment)
+    await db_session.commit()
+
+    service = PaymentService(db_session)
+    service.yookassa.get_payment = AsyncMock(
+        return_value={
+            "id": "ext-event-only",
+            "status": "pending",
+            "amount": {"value": "590.00", "currency": "RUB"},
+        }
+    )
+    result = await service.handle_webhook(
+        b"{}",
+        {
+            "event": "payment.succeeded",
+            "object": {"id": "ext-event-only", "status": "succeeded"},
+        },
+        client_ip="185.71.76.10",
+    )
+    await db_session.refresh(payment)
+    assert payment.status == "pending"
+    assert result["status"] != "paid"
