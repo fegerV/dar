@@ -8,6 +8,7 @@ Create Date: 2026-12-22
 from collections.abc import Sequence
 
 import sqlalchemy as sa
+
 from alembic import op
 
 revision: str = "037_payment_idempotency_unique"
