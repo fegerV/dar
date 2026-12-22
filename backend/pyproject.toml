@@ -58,6 +58,12 @@ line-length = 120
 select = ["E", "F", "I", "N", "W", "UP"]
 ignore = ["E501"]
 
+# Alembic's `alembic` imports are classified differently by different Ruff
+# isort versions (0.16 vs 0.17), which makes generated migration headers fail
+# `ruff check .` depending on the unpinned Ruff version installed in CI.
+[tool.ruff.lint.per-file-ignores]
+"migrations/**" = ["I001"]
+
 [tool.setuptools]
 packages = ["app"]
 
