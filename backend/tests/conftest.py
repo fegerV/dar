@@ -1,7 +1,14 @@
 """Pytest configuration for DarAgent backend tests."""
 import os
 
-os.environ.setdefault("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
+# Pin these before importing any app module. Several modules create engines /
+# clients from settings at import time: with a PostgreSQL DATABASE_URL or a real
+# REDIS_RATE_LIMIT_URL those objects bind to pytest-asyncio's function-scoped
+# event loops, leaking "Event loop is closed" errors and sharing rate-limit
+# counters across tests. Integration tests spin up their own containers and do
+# not depend on these settings.
+os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///:memory:"
+os.environ["REDIS_RATE_LIMIT_URL"] = ""
 os.environ.setdefault("JWT_SECRET_KEY", "test-secret-key-for-testing")
 os.environ.setdefault("APP_ENV", "testing")
 # Explicit opt-in: in the test environment the deterministic video adapter is
@@ -137,6 +144,16 @@ def access_token(test_user):
 @pytest.fixture
 def auth_headers(access_token):
     return {"Authorization": f"Bearer {access_token}", "X-Requested-With": "XMLHttpRequest"}
+
+
+@pytest.fixture(autouse=True)
+def reset_rate_limit_state():
+    """Keep the in-memory sliding-window store isolated between tests."""
+    from app.middleware import rate_limit
+
+    rate_limit._rate_store.clear()
+    yield
+    rate_limit._rate_store.clear()
 
 
 @pytest.fixture(autouse=True)
