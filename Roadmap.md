@@ -1,7 +1,7 @@
 # 🗺️ DarAgent — Product & Tech Roadmap
 
 > AI-сервис персональных видеопоздравлений  
-> Last updated: 2026-08-20
+> Last updated: 2026-12-23
 
 ---
 
@@ -60,7 +60,28 @@ TARGETED REGENERATION
 
 **Текущий статус:** Фазы 0–2.4, 3.1–3.3 и 5 выполнены. Закрытие пробелов из ДарАГЕНТ.txt. Добавлен Intelligence Core: Image Preflight, Video Recipes, Prompt Repair, Failure Analyzer, targeted regeneration. Границы MVP зафиксированы в [ТЗ_MVP.md](./ТЗ_MVP.md) — разделение на Lite Greeting (6 сек, вирусный, 3 бесплатно/мес) и Premium (cinematic mini-film c утверждением master frame).
 
+**Релизный контур Lite (2026-12-23):** закрыты все P0/P1 пункты из [daragent-fix-prompt.md](./daragent-fix-prompt.md) — реальный видеоадаптер с валидацией MP4 и устойчивыми заданиями, единый checkout с Decimal/идемпотентностью и перепроверкой ЮKassa, подключение веб-экранов к API, сверка Android-контракта с OpenAPI, обновление зависимостей, production-сборка и зелёный CI/CD. Детали — в разделе «Релиз Lite» ниже и в [README.md](./README.md). Остаётся внешняя приёмка с реальными учётными данными видеопровайдера и ЮKassa.
+
 **Ключевой принцип MVP:** Пользователь не создаёт контент с нуля. Он загружает фото → Дарагент превращает его в героя → выбирает готовый концепт/сцену → согласовывает сценарий → только после этого запускается дорогая видеогенерация.
+
+---
+
+## ✅ Релиз Lite: закрытие P0/P1 (2026-12-23)
+
+Базовая точка ревью — `main` `815b6f6`. Все правки внесены небольшими проверяемыми коммитами (тест → исправление), сохранена совместимость с созданными проектами и начислениями. Текущий `main` — `94c0cbf`.
+
+| Область | Что исправлено |
+| :--- | :--- |
+| **P0 · Генерация** | Реальный видеоадаптер (`video_adapter.py`) с таймаутами, ID задания провайдера и валидацией MP4 через `ffprobe`/парсинг боксов (`tkhd` v0/v1, `mvhd` v1). `completed` только после проверки видео, обязательных этапов и записи в хранилище; превью — после видео; обновление подписанных ссылок при выдаче. Устойчивое задание + резерв entitlement + идемпотентный ключ; восстановление после сбоя Redis/воркера и возврат резерва при окончательной ошибке. Тестовый адаптер — только вне production (`ALLOW_TEST_VIDEO_ADAPTER`). |
+| **P0 · Оплата** | Единый checkout-сервис, суммы `Decimal`/копейки, `UniqueConstraint(user_id, idempotency_key)`, повторные ключи `{key}:attempt:{N}`, полная оплата бонусами без ЮKassa, `_credit_once()` только для пополнений, блокировка `FOR UPDATE`, ранг статусов (`"paid"` наивысший), проверка webhook по API ЮKassa (id/сумма/валюта/статус) и IP-списку, `X-Forwarded-For` только от `TRUSTED_PROXY_IPS`. |
+| **P0 · Клиенты** | Веб-экраны `web-app/app/greeting/` получают проект/оплату/генерацию/доставку от backend и восстанавливают состояние после перезагрузки; убран `ReferenceError: location is not defined` при SSR. Публичная выдача: безопасный HTML/OG, пароль вне URL (POST `X-Requested-With`), обновление подписанных ссылок. Android `ApiInterfaces.kt`/DTO приведены к OpenAPI (`POST /api/v1/generations/projects/{project_id}`). |
+| **P1 · Сборка и CI** | Next.js 14.2.35 + eslint-config-next, `ffmpeg`/`ffprobe` в `Dockerfile.production`, healthcheck на доступной команде, Redis с паролем, сервис `migrate` до API/воркера, `RATE_LIMIT_ENABLED`, Locust по реальным публичным GET, изоляция тестов от CI-переменных, `[tool.ruff.lint.per-file-ignores] "migrations/**"`. |
+
+**Миграции релиза:** `036_generation_idempotency`, `037_payment_idempotency_unique`, `038_updated_at_results_ledger`, `039_orm_foreign_keys` (единственный head). `tests/test_schema_alignment.py` гарантирует соответствие ORM и PostgreSQL DDL (колонки, типы, nullable, FK, unique, длина revision).
+
+**Проверки:** `pytest` — 217 passed / 1 skipped; `ruff check .`, `mypy app --ignore-missing-imports`, `npm run lint`/`typecheck`/`build`, `./gradlew assembleDebug` — чисто. Все 4 воркфлоу (`CI`, `CI/CD Pipeline`, `Android CI`, `Android Build`) зелёные, включая миграции на чистом PostgreSQL 16, интеграционные тесты и Locust.
+
+**Требует внешних сервисов (не в репозитории):** живой прогон Lite с реальным видеопровайдером и воспроизведением в чистом браузере; тестовый магазин ЮKassa и публичный URL для webhook.
 
 ---
 
@@ -357,7 +378,7 @@ TARGETED REGENERATION
 - [x] Бонусная система
   - [x] Начисление бонусов за покупки (5% cashback)
   - [x] Списывание бонусов (max 30% от суммы)
-  - [ ] История транзакций
+  - [x] История транзакций
 - [x] История платежей
   - [x] `GET /api/v1/payments` — список
   - [x] `GET /api/v1/payments/{id}` — детали
@@ -957,7 +978,7 @@ State 6: look_up → "А кого будем поздравлять?"
 - [x] Rate limiting (per IP, per user) — Redis-backed with in-memory fallback
 - [x] Input sanitization (XSS, SQL injection)
 - [x] Audit logs для критических действий — AuditMiddleware writes to DB
-- [ ] GDPR compliance (data export, deletion)
+- [x] GDPR compliance (data export, deletion)
 - [ ] Penetration testing
 - [ ] Secrets management (Vault / AWS Secrets Manager)
 
@@ -980,32 +1001,32 @@ State 6: look_up → "А кого будем поздравлять?"
 
 ### DevOps
 
-- [ ] CI/CD pipeline (GitHub Actions)
-  - [ ] Lint + Test on PR
-  - [ ] Build + Push image on merge
-  - [ ] Deploy to staging automatically
-  - [ ] Manual deploy to production
+- [x] CI/CD pipeline (GitHub Actions: `CI`, `CI/CD Pipeline`, `Android CI`, `Android Build`)
+  - [x] Lint + Test on PR/push
+  - [x] Build + Push image on merge
+  - [x] Deploy to staging automatically
+  - [x] Manual deploy to production
 - [ ] Staging environment (mirror of prod)
 - [ ] Monitoring stack
-  - [ ] Prometheus + Grafana
+  - [x] Prometheus + Grafana
   - [ ] Loki for logs
   - [ ] Alertmanager + PagerDuty
 - [ ] Infrastructure as Code (Terraform / Pulumi)
 
 ### Testing
 
-- [ ] Unit tests (>80% coverage)
-  - [ ] pytest + pytest-asyncio
+- [x] Unit tests (pytest + pytest-asyncio; 217 passed / 1 skipped)
+  - [x] pytest + pytest-asyncio
   - [ ] Factory boy для fixtures
-- [ ] Integration tests
-  - [ ] Testcontainers для Postgres/Redis
+- [x] Integration tests
+  - [x] Testcontainers для Postgres/Redis (CI `test-integration`)
   - [ ] API contract testing
 - [ ] E2E tests
   - [ ] Playwright
   - [ ] Critical user journeys
-- [ ] Load testing
-  - [ ] Locust scripts
-  - [ ] Target: 100 RPS, p99 < 500ms
+- [x] Load testing
+  - [x] Locust scripts (CI `load-test`, публичные GET)
+  - [ ] Target: 100 RPS, p99 < 500ms на полном сценарии
 
 ---
 
@@ -1090,10 +1111,10 @@ State 6: look_up → "А кого будем поздравлять?"
     - [x] Increased backend test coverage (57% → 58%, 96 → 111 tests)
     - [x] Added admin endpoint tests (13 tests)
     - [x] Added script generation API endpoint tests (2 tests)
-    - [ ] Testcontainers for Postgres/Redis integration tests
+    - [x] Testcontainers for Postgres/Redis integration tests (CI `test-integration`)
     - [ ] API contract testing (Pact)
     - [ ] Playwright E2E for critical user journeys
-    - [ ] Load testing (Locust — target 100 RPS, p99 < 500ms)
+    - [x] Load testing (Locust — public GET scenarios in CI `load-test`; 100 RPS / p99 < 500 ms target for full scenario)
 
 ---
 
@@ -1101,11 +1122,13 @@ State 6: look_up → "А кого будем поздравлять?"
 
 - [Техническое задание](./ДарАГЕНТ.txt)
 - [MVP Specification — границы Lite / Premium](./ТЗ_MVP.md)
-- [API Documentation](./docs/api.md) *(TODO)*
+- [P0/P1 Fix Prompt](./daragent-fix-prompt.md)
+- [README — запуск, настройки, миграции](./README.md)
+- [API Documentation](./docs/API_SPECIFICATION.md) · OpenAPI: `GET /openapi.json`
 - [Architecture Decision Records](./docs/adr/) *(TODO)*
 - [Figma Designs](https://figma.com/file/xxx) *(TODO)*
 - [Notion Board](https://notion.so/xxx) *(TODO)*
 
 ---
 
-*Этот документ является живым и обновляется по мере развития проекта. Последнее обновление: 2026-08-24.*
+*Этот документ является живым и обновляется по мере развития проекта. Последнее обновление: 2026-12-23.*

@@ -5,17 +5,17 @@
 ### 1. Запуск инфраструктуры (PostgreSQL, Redis, MinIO)
 
 ```bash
-docker-compose -f docker-compose.local.yml up -d
+docker compose -f docker-compose.local.yml up -d
 ```
 
 ### 2. Настройка бэкенда
 
-Файл `.env` для бэкенда уже создан в `/workspace/backend/.env`.
+Скопируйте `backend/.env.example` в `backend/.env` и заполните обязательные пароли и секреты (`POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `MINIO_SECRET_KEY`, `JWT_SECRET_KEY`, `APP_SECRET_KEY`). Подробнее — в [README.md](./README.md).
 
 Запуск бэкенда:
 
 ```bash
-cd /workspace/backend
+cd backend
 
 # Установка зависимостей (если нужно)
 pip install -e .
@@ -27,10 +27,10 @@ alembic upgrade head
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-Или через Docker Compose (полный стек):
+Или через Docker Compose (полный стек; одноразовый сервис `migrate` применяет миграции до старта API/воркера):
 
 ```bash
-docker-compose up -d postgres redis minio backend worker celery_beat
+docker compose up --build -d
 ```
 
 ### 3. Создание первого администратора
@@ -38,7 +38,7 @@ docker-compose up -d postgres redis minio backend worker celery_beat
 #### Вариант A: Через CLI скрипт (рекомендуется)
 
 ```bash
-cd /workspace/backend
+cd backend
 python -m scripts.create_admin admin@daragent.ru "AdminPassword123!" \
     --first-name Admin \
     --last-name User \
@@ -47,12 +47,12 @@ python -m scripts.create_admin admin@daragent.ru "AdminPassword123!" \
 
 #### Вариант B: Через API endpoint `/admin/setup`
 
-Используйте bootstrap токен из `.env` (`ADMIN_BOOTSTRAP_TOKEN=dev-bootstrap-token-12345`):
+Используйте bootstrap токен из `.env` (`ADMIN_BOOTSTRAP_TOKEN`):
 
 ```bash
 curl -X POST http://localhost:8000/api/v1/admin/setup \
   -H "Content-Type: application/json" \
-  -H "X-Bootstrap-Token: dev-bootstrap-token-12345" \
+  -H "X-Bootstrap-Token: $ADMIN_BOOTSTRAP_TOKEN" \
   -d '{
     "email": "admin@daragent.ru",
     "password": "AdminPassword123!",
@@ -70,12 +70,12 @@ curl -X POST http://localhost:8000/api/v1/admin/setup \
 
 ### 4. Настройка веб-приложения (админка)
 
-Файл `.env.local` для веб-приложения уже создан в `/workspace/web-app/.env.local`.
+При необходимости создайте `web-app/.env.local` с `NEXT_PUBLIC_API_URL=http://localhost:8000/api/v1`.
 
 Запуск веб-приложения:
 
 ```bash
-cd /workspace/web-app
+cd web-app
 
 # Установка зависимостей (если нужно)
 npm install
@@ -84,11 +84,7 @@ npm install
 npm run dev
 ```
 
-Или через Docker Compose:
-
-```bash
-docker-compose up -d web-app
-```
+> `web-app` не входит в `docker-compose.yml` — фронтенд запускается локально (`npm run dev`) и обращается к backend по `NEXT_PUBLIC_API_URL`.
 
 ### 5. Вход в админку
 
@@ -102,18 +98,18 @@ docker-compose up -d web-app
 
 ```bash
 # Запуск всех сервисов
-docker-compose up -d
+docker compose up -d
 
 # Просмотр логов
-docker-compose logs -f
+docker compose logs -f
 
 # Остановка
-docker-compose down
+docker compose down
 ```
 
 ## Переменные окружения
 
-### Бэкенд (`/workspace/backend/.env`)
+### Бэкенд (`backend/.env`)
 
 Ключевые переменные:
 - `APP_ENV=development` - режим разработки
@@ -122,7 +118,7 @@ docker-compose down
 - `JWT_SECRET_KEY` - секрет для JWT токенов
 - `ADMIN_BOOTSTRAP_TOKEN` - токен для создания первого админа
 
-### Веб-приложение (`/workspace/web-app/.env.local`)
+### Веб-приложение (`web-app/.env.local`)
 
 Ключевые переменные:
 - `NEXT_PUBLIC_API_URL=http://localhost:8000/api/v1` - URL бэкенда
@@ -162,13 +158,13 @@ curl http://localhost:8000/api/v1/admin/stats \
 
 Убедитесь, что PostgreSQL запущен:
 ```bash
-docker-compose -f docker-compose.local.yml ps
+docker compose -f docker-compose.local.yml ps
 ```
 
 ### Миграции не применены
 
 ```bash
-cd /workspace/backend
+cd backend
 alembic upgrade head
 ```
 
