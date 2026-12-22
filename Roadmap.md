@@ -1124,6 +1124,7 @@ State 6: look_up → "А кого будем поздравлять?"
 - [MVP Specification — границы Lite / Premium](./ТЗ_MVP.md)
 - [P0/P1 Fix Prompt](./daragent-fix-prompt.md)
 - [README — запуск, настройки, миграции](./README.md)
+- [Отчёт приёмки — проверки, миграции, настройки, деплой](./ACCEPTANCE_REPORT.md)
 - [API Documentation](./docs/API_SPECIFICATION.md) · OpenAPI: `GET /openapi.json`
 - [Architecture Decision Records](./docs/adr/) *(TODO)*
 - [Figma Designs](https://figma.com/file/xxx) *(TODO)*

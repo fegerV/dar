@@ -94,6 +94,10 @@ cd ../android
 
 OpenAPI генерируется приложением FastAPI: `GET /openapi.json` (Swagger UI — `/docs`). Это единственный источник контракта для web и Android; маршруты клиентов сверены с ним.
 
+## Приёмка
+
+Итоговые результаты проверок, перечень миграций, новых настроек, команд развёртывания и отдельный список проверок с внешними сервисами — в [ACCEPTANCE_REPORT.md](./ACCEPTANCE_REPORT.md).
+
 ## Тесты, требующие внешних сервисов
 
 - `tests/integration/` — PostgreSQL, Redis (testcontainers/Docker).
