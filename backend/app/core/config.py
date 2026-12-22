@@ -12,6 +12,8 @@ class Settings(BaseSettings):
 
     REDIS_URL: str = "redis://localhost:6379/0"
     REDIS_RATE_LIMIT_URL: str = "redis://localhost:6379/1"
+    # Disable only for controlled load tests; production keeps rate limiting on.
+    RATE_LIMIT_ENABLED: bool = True
 
     JWT_SECRET_KEY: str = "change-me-jwt"
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 60

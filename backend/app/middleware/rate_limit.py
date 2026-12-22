@@ -125,6 +125,9 @@ async def _check_rate_limit_sliding_window(
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
+        if not settings.RATE_LIMIT_ENABLED:
+            return await call_next(request)
+
         client_id = request.client.host if request.client else "anonymous"
         path = request.url.path
         method = request.method

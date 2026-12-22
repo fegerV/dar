@@ -289,6 +289,7 @@ jobs:
           DATABASE_URL: postgresql+asyncpg://test:test@localhost:5432/test_db
           REDIS_URL: redis://localhost:6379/0
           SECRET_KEY: load-test-secret
+          RATE_LIMIT_ENABLED: "false"
         run: |
           uvicorn app.main:app --host 0.0.0.0 --port 8000 &
           sleep 5
