@@ -58,3 +58,20 @@ def test_readme_documents_loopback_and_required_passwords():
         "GRAFANA_ADMIN_PASSWORD",
     ):
         assert var in text, var
+
+
+def test_gallery_status_column_matches_migration():
+    """Migration 026 creates VARCHAR(20), not a native PostgreSQL ENUM."""
+    import sqlalchemy as sa
+
+    from app.models.gallery import GallerySubmission
+
+    column = GallerySubmission.__table__.c.status
+    assert isinstance(column.type, sa.String)
+    assert column.type.length == 20
+
+
+async def test_public_gallery_endpoint(client):
+    response = await client.get("/api/v1/gallery/public")
+    assert response.status_code == 200
+    assert response.json() == {"items": []}

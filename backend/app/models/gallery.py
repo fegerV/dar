@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -31,8 +31,10 @@ class GallerySubmission(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     thumbnail_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     video_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Migration 026 creates this column as VARCHAR(20); using a native PG ENUM
+    # here makes Postgres queries cast to a non-existent "gallery_status" type.
     status: Mapped[str] = mapped_column(
-        Enum(GalleryStatus, name="gallery_status"),
+        String(20),
         nullable=False,
         default=GalleryStatus.pending,
     )
