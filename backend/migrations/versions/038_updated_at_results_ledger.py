@@ -4,7 +4,7 @@ Both models inherit TimestampMixin (which declares updated_at NOT NULL), but
 migrations 024 and 030 created these tables without the column. On PostgreSQL
 every ORM SELECT from these tables fails with "column does not exist".
 
-Revision ID: 038_add_updated_at_to_results_and_ledger
+Revision ID: 038_updated_at_results_ledger
 Revises: 037_payment_idempotency_unique
 Create Date: 2026-12-22
 """
@@ -15,7 +15,7 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "038_add_updated_at_to_results_and_ledger"
+revision: str = "038_updated_at_results_ledger"
 down_revision: str | None = "037_payment_idempotency_unique"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | None = None

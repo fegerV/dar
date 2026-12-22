@@ -140,3 +140,19 @@ def test_boolean_orm_columns_declare_boolean_type() -> None:
                 except NotImplementedError:
                     continue
     assert not bad, f"Boolean-mapped columns with non-Boolean SQL type: {bad}"
+
+
+def test_revision_ids_fit_alembic_version_column() -> None:
+    """``alembic_version.version_num`` is VARCHAR(32); long revision IDs fail on PG."""
+    ddl_columns = _parse_columns(_migration_ddl())
+    version_type = ddl_columns["alembic_version"]["version_num"]
+    match = re.search(r"VARCHAR\((\d+)\)", version_type)
+    assert match, f"Unexpected version_num type: {version_type}"
+    limit = int(match.group(1))
+    too_long = [
+        path.name
+        for path in (BACKEND_ROOT / "migrations" / "versions").glob("*.py")
+        if (rev := re.search(r'^revision(?:: str)? = "([^"]+)"', path.read_text(encoding="utf-8"), re.M))
+        and len(rev.group(1)) > limit
+    ]
+    assert not too_long, f"Revision IDs longer than {limit} chars: {too_long}"
