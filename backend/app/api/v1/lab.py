@@ -167,7 +167,7 @@ async def list_proposals(
 ):
     stmt = select(LabRecipeProposal).order_by(LabRecipeProposal.created_at.desc())
     if approved is not None:
-        stmt = stmt.where(LabRecipeProposal.approved == (1 if approved else 0))
+        stmt = stmt.where(LabRecipeProposal.approved.is_(approved))
     result = await db.execute(stmt)
     return list(result.scalars().all())
 

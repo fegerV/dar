@@ -22,7 +22,7 @@ class LabService:
     async def list_scenarios(self, active_only: bool = True) -> list[LabScenario]:
         stmt = select(LabScenario)
         if active_only:
-            stmt = stmt.where(LabScenario.is_active == 1)
+            stmt = stmt.where(LabScenario.is_active.is_(True))
         stmt = stmt.order_by(LabScenario.code)
         result = await self.db.execute(stmt)
         return list(result.scalars().all())
@@ -251,10 +251,12 @@ class LabService:
             select(func.avg(LabBenchmark.actual_cost)).where(LabBenchmark.status == "completed")
         )
         proposals_approved = await self.db.scalar(
-            select(func.count(LabRecipeProposal.id)).where(LabRecipeProposal.approved == 1)
+            select(func.count(LabRecipeProposal.id)).where(LabRecipeProposal.approved.is_(True))
         )
         proposals_applied = await self.db.scalar(
-            select(func.count(LabRecipeProposal.id)).where(LabRecipeProposal.applied_to_production == 1)
+            select(func.count(LabRecipeProposal.id)).where(
+                LabRecipeProposal.applied_to_production.is_(True)
+            )
         )
         return LabStatsResponse(
             total_scenarios=total_scenarios or 0,

@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from enum import Enum as PyEnum
 
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, Text, func
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -32,7 +32,7 @@ class LabScenario(Base, UUIDPrimaryKeyMixin):
     target_motion: Mapped[str | None] = mapped_column(String(50))
     tags: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
     meta: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
-    is_active: Mapped[bool] = mapped_column(Integer, nullable=False, default=1)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -103,11 +103,11 @@ class LabRecipeProposal(Base, UUIDPrimaryKeyMixin):
     template_code: Mapped[str] = mapped_column(String(50), nullable=False)
     model_name: Mapped[str] = mapped_column(String(50), nullable=False)
     confidence_score: Mapped[float | None] = mapped_column(Float)
-    auto_generated: Mapped[bool] = mapped_column(Integer, nullable=False, default=1)
-    approved: Mapped[bool | None] = mapped_column(Integer)
+    auto_generated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    approved: Mapped[bool | None] = mapped_column(Boolean)
     approved_by: Mapped[str | None] = mapped_column(String(100))
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    applied_to_production: Mapped[bool] = mapped_column(Integer, nullable=False, default=0)
+    applied_to_production: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     meta_: Mapped[dict] = mapped_column("metadata", JSONB, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
