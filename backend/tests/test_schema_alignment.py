@@ -142,6 +142,50 @@ def test_boolean_orm_columns_declare_boolean_type() -> None:
     assert not bad, f"Boolean-mapped columns with non-Boolean SQL type: {bad}"
 
 
+def _parse_foreign_keys(ddl: str) -> set[tuple[str, str, str, str]]:
+    fks: set[tuple[str, str, str, str]] = set()
+    current: str | None = None
+    for line in ddl.splitlines():
+        create = re.match(r"CREATE TABLE (\w+) \(", line)
+        if create:
+            current = create.group(1)
+        elif current is not None and line.startswith(")"):
+            current = None
+        if current is not None:
+            for col, ref_table, ref_col in re.findall(
+                r"FOREIGN KEY\((\w+)\) REFERENCES (\w+) \((\w+)\)", line
+            ):
+                fks.add((current, col, ref_table, ref_col))
+        alter = re.match(
+            r"ALTER TABLE (\w+) ADD CONSTRAINT \w+ FOREIGN KEY\((\w+)\) REFERENCES (\w+) \((\w+)\)",
+            line.strip(),
+        )
+        if alter:
+            fks.add((alter.group(1), alter.group(2), alter.group(3), alter.group(4)))
+    return fks
+
+
+def test_orm_foreign_keys_exist_in_migration_schema() -> None:
+    """ORM ForeignKey declarations must be enforced by PostgreSQL DDL.
+
+    Without the DB constraint, deleting a referenced row leaves dangling IDs and
+    ``relationship()`` loads / ``ON DELETE CASCADE`` no longer behave as declared.
+    """
+    ddl_fks = _parse_foreign_keys(_migration_ddl())
+    orm_fks = {
+        (
+            fk.parent.table.name,
+            fk.parent.name,
+            fk.column.table.name,
+            fk.column.name,
+        )
+        for table in Base.metadata.tables.values()
+        for fk in table.foreign_keys
+    }
+    missing = sorted(orm_fks - ddl_fks)
+    assert not missing, f"ORM foreign keys absent from migrations: {missing}"
+
+
 def test_revision_ids_fit_alembic_version_column() -> None:
     """``alembic_version.version_num`` is VARCHAR(32); long revision IDs fail on PG."""
     ddl_columns = _parse_columns(_migration_ddl())
